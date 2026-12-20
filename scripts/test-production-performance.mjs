@@ -67,6 +67,7 @@ async function runQuick() {
     const cpu = [];
     const memory = [];
     try {
+      runtime.metrics(); // Establish the CPU baseline before the first timed sample.
       for (let second = 0; second < 60; second += 1) {
         await new Promise((resolve) => setTimeout(resolve, 1_000));
         const { cpuPercent, rssMiB, pssMiB } = runtime.metrics();

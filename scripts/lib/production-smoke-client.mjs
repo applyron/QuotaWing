@@ -1,6 +1,11 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { readRuntimeProcesses, requestGracefulQuit, runtimeCpu } from './runtime-processes.mjs';
+import {
+  readRuntimePids,
+  readRuntimeProcesses,
+  requestGracefulQuit,
+  runtimeCpu,
+} from './runtime-processes.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { packagedApp } from './packaged-app.mts';
@@ -197,6 +202,12 @@ export async function launchProductionSmokeApp({ platform, arch, launchHome, cle
   };
 
   const pids = new Set();
+  // Sandboxed Electron children can expose their PID but deny access to smaps_rollup.
+  const trackProcesses = () => {
+    const current = readRuntimePids(child.pid, platform);
+    for (const pid of current) pids.add(pid);
+    return current;
+  };
   let previous;
   const metrics = () => {
     const current = readRuntimeProcesses(child.pid, platform);
@@ -223,7 +234,7 @@ export async function launchProductionSmokeApp({ platform, arch, launchHome, cle
         snapshot = {
           ...state,
           asar: fs.existsSync(path.join(appInfo.resourcesDir, 'app.asar')),
-          metrics: metrics(),
+          runtimePids: trackProcesses(),
         };
         break;
       }
@@ -245,7 +256,7 @@ export async function launchProductionSmokeApp({ platform, arch, launchHome, cle
     diagnostics,
     quit: async () => {
       if (exitState) throw new Error(diagnostics());
-      metrics();
+      trackProcesses();
       const runtimePids = [...pids];
       requestGracefulQuit(child, platform);
       let timer;

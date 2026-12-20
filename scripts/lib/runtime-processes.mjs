@@ -32,7 +32,7 @@ function linuxProcesses() {
   return rows;
 }
 
-export function readRuntimeProcesses(root, platform) {
+function processTree(root, platform) {
   const rows =
     platform === 'linux'
       ? linuxProcesses()
@@ -45,12 +45,20 @@ export function readRuntimeProcesses(root, platform) {
         );
   const ids = new Set([root]);
   for (const pid of ids) for (const row of rows) if (row.ppid === pid) ids.add(row.pid);
+  const tree = rows.filter((row) => ids.has(row.pid));
+  if (!tree.some((row) => row.pid === root)) throw new Error('PRODUCTION_PROCESS_MISSING');
+  return tree;
+}
+
+export function readRuntimePids(root, platform) {
+  return processTree(root, platform).map((row) => row.pid);
+}
+
+export function readRuntimeProcesses(root, platform) {
   const cpu = new Map();
   let rssMiB = 0;
   let pssMiB = 0;
-  for (const row of rows) {
-    if (!ids.has(row.pid)) continue;
-
+  for (const row of processTree(root, platform)) {
     if (platform === 'linux') {
       try {
         const usage = linuxMemory(fs.readFileSync('/proc/' + row.pid + '/smaps_rollup', 'utf8'));
