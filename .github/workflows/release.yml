@@ -113,7 +113,11 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add package.json package-lock.json
-          if ! git diff --cached --quiet; then git commit -m "chore: release v$VERSION"; fi
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): prepare QuotaWing v$VERSION" \
+              -m "Align the package manifest and lockfile with the version built for Linux and Windows x64." \
+              -m "Verified the packaged applications, Linux startup and shutdown, and installer checksums before tagging."
+          fi
           git tag "v$VERSION"
           git push --atomic origin "HEAD:$GITHUB_REF" "refs/tags/v$VERSION"
           gh release create "v$VERSION" --verify-tag --generate-notes --title "QuotaWing $VERSION" "${files[@]}"
