@@ -68,6 +68,9 @@ export interface IPCClient {
     prepare(input: { mode: RemovalMode; confirmation?: string }): Promise<RemovalStatus>;
   };
   system: {
+    update(
+      command: import('../types/update').UpdateCommand,
+    ): Promise<import('../types/update').UpdateView>;
     backup(
       input: import('../types/protection').BackupAction,
     ): Promise<import('../types/protection').BackupResult>;

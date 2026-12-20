@@ -14,6 +14,7 @@ export const automationOff: Automation = { autoSwitch: false, recoverOnRestart: 
 
 export const AppConfigSchema = z.object({
   language: z.string(),
+  updates: z.enum(['off', 'notify', 'auto']).optional(),
   theme: ThemeModeSchema,
   auto_startup: z.boolean(),
   automation: automationSchema.catch(automationOff).optional(),

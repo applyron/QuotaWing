@@ -24,7 +24,8 @@ import { ipcContext } from '@/ipc/context';
 import { IPC_CHANNELS } from './constants';
 import { logger } from './utils/logger';
 import { CodexMonitorService } from './services/CodexMonitorService';
-import { setTrayLanguage, isTrayInitialized } from './ipc/tray/handler';
+import { startUpdateChecks } from './updates/service';
+import { setTrayLanguage, isTrayInitialized, showDesktopNotification } from './ipc/tray/handler';
 import { rpcHandler } from './ipc/handler';
 import { ipcRequestLifecycle } from './ipc/requestLifecycle';
 import { ConfigManager } from './ipc/config/manager';
@@ -579,6 +580,26 @@ app
                 sharedDesktop.configureLaunchers(true);
               sharedDesktop.setEnabled(config.shared_desktop === true);
               portableBackup.start();
+              if (app.isPackaged && !detachedDisplay) {
+                startUpdateChecks(
+                  () =>
+                    !!globalMainWindow &&
+                    !globalMainWindow.isDestroyed() &&
+                    !globalMainWindow.isVisible(),
+                  (version) => {
+                    const strings =
+                      ConfigManager.getCachedConfig()?.language === 'en' ? enSettings : trSettings;
+                    showDesktopNotification(
+                      strings.settings.update.notification.replace('{{version}}', version),
+                      () => {
+                        if (!globalMainWindow || globalMainWindow.isDestroyed()) return;
+                        globalMainWindow.show();
+                        globalMainWindow.focus();
+                      },
+                    );
+                  },
+                );
+              }
               void telegram.start();
               powerMonitor.on('resume', () => {
                 const connected = sharedDesktop.summary().state === 'connected';

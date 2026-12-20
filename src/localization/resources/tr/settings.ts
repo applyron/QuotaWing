@@ -122,6 +122,31 @@ export const trSettings = {
     },
     title: 'Ayarlar',
     publisher: 'Yayıncı · Applyron',
+    update: {
+      mode: 'Güncellemeler',
+      description:
+        'Başlangıçta ve 6 saatte bir denetlenir. Otomatik kurulum, QuotaWing tepsideyken izlenen görevlerin ve onayların bitmesini bekler. DEB paketleri için sistem onayı gerekebilir.',
+      off: 'Yalnızca elle',
+      notify: 'Bana bildir',
+      auto: 'Otomatik kur',
+      notification:
+        'QuotaWing {{version}} çıktı. Ayarlar → Gelişmiş bölümünden güncellemeyi yönetebilirsiniz.',
+      idle: 'GitHub’da yeni bir QuotaWing sürümü olup olmadığını kontrol edin.',
+      check: 'Güncellemeleri denetle',
+      checking: 'Güncellemeler denetleniyor…',
+      current: 'QuotaWing güncel.',
+      available: 'QuotaWing {{version}} sürümü hazır.',
+      download: 'Güncellemeyi indir',
+      downloading: '{{version}} indiriliyor · %{{percent}}',
+      cancel: 'Vazgeç',
+      ready: 'QuotaWing {{version}} indirildi ve doğrulandı.',
+      busy: 'Devam eden işlem tamamlanınca kurulumu tekrar deneyin.',
+      install: 'Güncellemeyi kur',
+      installing: 'Güncelleme hazırlanıyor…',
+      failed:
+        'Güncelleme tamamlanamadı. Bağlantıyı, disk alanını ve kurulum klasörünün izinlerini kontrol edin.',
+      unsupported: 'Güncelleme kurulu x64 paketlerinde kullanılabilir.',
+    },
     description:
       'QuotaWing, Applyron tarafından geliştirilir ve dağıtılır. OpenAI ile bağlantısı veya ortaklığı yoktur.',
     general: 'Genel',

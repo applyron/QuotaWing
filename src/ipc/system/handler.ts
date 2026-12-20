@@ -1,3 +1,5 @@
+import { controlUpdate } from '../../updates/service';
+import { updateCommand, updateView } from '../../types/update';
 import path from 'node:path';
 import { app } from 'electron';
 import { ServiceHealthRegistry } from '../../services/ServiceHealthRegistry';
@@ -26,6 +28,10 @@ const OpenExternalUrlInputSchema = z.object({
 });
 
 export const systemHandler = os.router({
+  update: os
+    .input(updateCommand)
+    .output(updateView)
+    .handler(({ input }) => controlUpdate(input)),
   backup: os
     .input(backupAction)
     .output(backupResult)

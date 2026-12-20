@@ -1,3 +1,4 @@
+import { UpdateSettings } from './settings/UpdateSettings';
 import { DataSettings } from './settings/DataSettings';
 import { TelegramSettings } from './settings/TelegramSettings';
 import { DesktopLink } from './settings/DesktopLink';
@@ -296,6 +297,37 @@ export function SettingsPage() {
                 value={platform ? getPlatformDisplayName(platform) : '—'}
               />
             </div>
+            <SettingRow
+              label={t('settings.update.mode')}
+              description={t('settings.update.description')}
+              status={
+                <SaveStatus
+                  visible={activeField === 'updates'}
+                  state={saveState}
+                  error={saveError}
+                />
+              }
+            >
+              <Select
+                value={config.updates ?? 'notify'}
+                onValueChange={(updates) => {
+                  if (updates === 'off' || updates === 'notify' || updates === 'auto')
+                    void persist('updates', { ...config, updates });
+                }}
+              >
+                <SelectTrigger className="w-[204px]" aria-label={t('settings.update.mode')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(['off', 'notify', 'auto'] as const).map((mode) => (
+                    <SelectItem key={mode} value={mode}>
+                      {t('settings.update.' + mode)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </SettingRow>
+            <UpdateSettings />
           </SettingsGroup>
           <OperationsSettingsTab />
         </TabsContent>

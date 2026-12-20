@@ -22,7 +22,9 @@ _Görüntülerde örnek hesaplar kullanıldı. Tam boyutta incelemek için görs
 
 ## Kurulum
 
-Deponun **Releases** bölümünden sisteminize uygun paketi ve ilgili SHA256SUMS dosyasını indirin. Kurmadan önce dosyanın özetini kontrol edin. Paketlerde dijital imza yoktur.
+[Releases](https://github.com/ahmetfarukturkoglu/QuotaWing/releases/latest) bölümünden sisteminize uygun paketi ve ilgili SHA256SUMS dosyasını indirin. Kurmadan önce dosyanın özetini kontrol edin. Paketlerde dijital imza yoktur.
+
+**Ayarlar → Gelişmiş → Güncellemeler** varsayılan olarak masaüstü bildirimi gönderir. QuotaWing açılışta ve altı saatte bir GitHub’da kararlı sürüm arar. Hesap ve proje verileri gönderilmez. **Yalnızca elle** seçeneği zamanlanmış denetimleri durdurur. **Otomatik kur** seçildiğinde paket indirilir ve GitHub’ın SHA-256 özetiyle doğrulanır. Kurulum için QuotaWing’in tepside olması, izlenen görevlerin ve onayların tamamlanması beklenir. Windows’ta kullanıcıya özel kurulum sessiz çalışır. Linux ZIP kurulumu için kullanıcıya ait ayrı bir klasör ve `bsdtar` veya `unzip` gerekir. Önceki kurulum aynı üst klasörde korunur. DEB güncellemesi onay için sistem yükleyicisini açar.
 
 | Sistem      | Paket | Kurulum                                                                                                                                                        |
 | ----------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |

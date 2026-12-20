@@ -287,6 +287,14 @@ test.describe('QuotaWing packaged Codex account app', () => {
     for (const en of [false, true]) {
       await window.getByRole('tab', { name: en ? 'Advanced' : 'Gelişmiş' }).click();
       const panel = window.getByRole('tabpanel');
+      await expect(
+        panel.getByRole('button', { name: en ? 'Check for updates' : 'Güncellemeleri denetle' }),
+      ).toBeVisible();
+      const updates = panel.getByRole('combobox', { name: en ? 'Updates' : 'Güncellemeler' });
+      await expect(updates).toHaveText(en ? 'Install automatically' : 'Bana bildir');
+      await updates.click();
+      await window.getByRole('option', { name: en ? 'Notify me' : 'Otomatik kur' }).click();
+      await expect(updates).toHaveText(en ? 'Notify me' : 'Otomatik kur');
       await expect(panel).not.toContainText(/UNLICENSED|License|Lisans/);
       await expect(window.getByTestId('activity-event-example-0')).toContainText(
         en ? 'Another Codex process' : 'Başka bir Codex işlemi',

@@ -1,4 +1,5 @@
 Unicode true
+!include "FileFunc.nsh"
 RequestExecutionLevel user
 Name "QuotaWing"
 OutFile "${OUTPUT}"
@@ -31,6 +32,10 @@ Section "Install"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+  ${GetParameters} $0
+  ${GetOptions} $0 "/QUOTAWINGUPDATE" $1
+  IfErrors +2
+  Exec '"$INSTDIR\quotawing.exe"'
 SectionEnd
 
 Section "Uninstall"

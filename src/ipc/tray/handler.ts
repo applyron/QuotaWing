@@ -216,6 +216,10 @@ export function showAccountNotification(
     capture(body);
     return;
   }
+  showDesktopNotification(body, open);
+}
+
+export function showDesktopNotification(body: string, open: () => void) {
   try {
     const title = MANAGER_PRODUCT_NAME;
     if (process.platform === 'win32' && tray) {
