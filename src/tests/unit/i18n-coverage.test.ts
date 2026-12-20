@@ -9,6 +9,8 @@ import {
 } from '../../codex/schemas';
 import { ActivityEventOutcomeSchema } from '../../types/operations';
 import i18n from '../../localization/i18n';
+import { updateCommand, updateView } from '../../types/update';
+import { AppConfigSchema } from '../../types/config';
 import { backupResult } from '../../types/protection';
 import { automationStatusSchema, DesktopSummarySchema, taskSummary } from '../../types/desktop';
 
@@ -128,6 +130,12 @@ function collectLiteralTranslationKeys(): string[] {
     ...ActivityEventOutcomeSchema.options.map(
       (key) => 'settings.operations.activity.fallback.' + key,
     ),
+    'settings.update.notification',
+    ...AppConfigSchema.shape.updates.unwrap().options.map((mode) => `settings.update.${mode}`),
+    ...updateView.shape.state.options.map((state) => `settings.update.${state}`),
+    ...updateCommand.options
+      .filter((action) => action !== 'status')
+      .map((action) => `settings.update.${action}`),
     ...backupResult.shape.state.options
       .filter((state) => state !== 'ok' && state !== 'cancelled')
       .map((state) => 'settings.data.' + state),

@@ -321,7 +321,7 @@ export function SettingsPage() {
                 <SelectContent>
                   {(['off', 'notify', 'auto'] as const).map((mode) => (
                     <SelectItem key={mode} value={mode}>
-                      {t('settings.update.' + mode)}
+                      {t(`settings.update.${mode}`)}
                     </SelectItem>
                   ))}
                 </SelectContent>

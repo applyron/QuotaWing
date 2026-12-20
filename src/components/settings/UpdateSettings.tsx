@@ -31,7 +31,7 @@ export function UpdateSettings() {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t py-3">
       <div className="min-w-0 flex-1 text-sm" role="status">
-        {t('settings.update.' + state, { version, percent })}
+        {t(`settings.update.${state}`, { version, percent })}
         {state === 'downloading' && (
           <progress
             className="mt-1 block w-full"
@@ -52,7 +52,7 @@ export function UpdateSettings() {
         }
         onClick={() => action.mutate(command)}
       >
-        {t('settings.update.' + command)}
+        {t(`settings.update.${command}`)}
       </Button>
     </div>
   );
