@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "regressionMultiplier": 1.25,
+  "platforms": {
+    "linux-x64": {
+      "coldStartupMs": { "statistic": "p95", "baseline": null, "absoluteCap": 6000 },
+      "warmStartupMs": { "statistic": "p95", "baseline": null, "absoluteCap": 4000 },
+      "routeInteractionMs": { "statistic": "p95", "baseline": null, "absoluteCap": 300 },
+      "accountInteractionMs": { "statistic": "p95", "baseline": null, "absoluteCap": 300 },
+      "controlledActivationMs": { "statistic": "p95", "baseline": null, "absoluteCap": 2000 },
+      "idleCpuMedianPercent": { "statistic": "p50", "baseline": null, "absoluteCap": 2 },
+      "idleCpuP95Percent": { "statistic": "p95", "baseline": null, "absoluteCap": 8 }
+    },
+    "win32-x64": {
+      "coldStartupMs": { "statistic": "p95", "baseline": null, "absoluteCap": 8000 },
+      "warmStartupMs": { "statistic": "p95", "baseline": null, "absoluteCap": 6000 },
+      "routeInteractionMs": { "statistic": "p95", "baseline": null, "absoluteCap": 300 },
+      "accountInteractionMs": { "statistic": "p95", "baseline": null, "absoluteCap": 300 },
+      "controlledActivationMs": { "statistic": "p95", "baseline": null, "absoluteCap": 2000 },
+      "idleCpuMedianPercent": { "statistic": "p50", "baseline": null, "absoluteCap": 2 },
+      "idleCpuP95Percent": { "statistic": "p95", "baseline": null, "absoluteCap": 8 }
+    }
+  },
+  "memoryCapMiB": 512
+}

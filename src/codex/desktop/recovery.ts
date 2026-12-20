@@ -1,0 +1,200 @@
+import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { z } from 'zod';
+import { canResumeStep, threadSchema, type DesktopTask } from './tasks';
+import type { Rpc } from './session';
+
+const goalSchema = z.object({
+  status: z.enum(['active', 'paused', 'blocked', 'complete', 'budgetLimited', 'usageLimited']),
+  createdAt: z.number(),
+  objective: z.string(),
+});
+const lastTurn = z.object({ data: threadSchema.shape.turns.unwrap().length(1) });
+export const checkpointSchema = z.object({
+  thread: z.string().min(1),
+  project: z.string().min(1),
+  turn: z.string().min(1),
+  goal: z.string().nullable(),
+  goalStatus: goalSchema.shape.status.nullable(),
+  step: z.string().nullable(),
+  commands: z.array(z.string()).optional(),
+  waiting: z.boolean(),
+  safe: z.boolean(),
+  stage: z.enum(['saved', 'attached', 'activated', 'sent', 'natural', 'review']),
+});
+type Checkpoint = z.infer<typeof checkpointSchema>;
+export const fingerprint = (...values: unknown[]) =>
+  createHash('sha256').update(JSON.stringify(values)).digest('hex');
+export async function inspectTask(rpc: Rpc, threadId: string) {
+  const { thread } = z
+    .object({ thread: threadSchema })
+    .parse(await rpc.request('thread/read', { threadId, includeTurns: false }));
+  if (thread.id !== threadId) throw Error('Unexpected thread');
+  const [turn] = lastTurn.parse(
+    await rpc.request('thread/turns/list', {
+      threadId,
+      limit: 1,
+      itemsView: 'full',
+      sortDirection: 'desc',
+    }),
+  ).data;
+  const { goal } = z
+    .object({ goal: goalSchema.nullable() })
+    .parse(await rpc.request('thread/goal/get', { threadId }));
+  const items = turn.items;
+  return {
+    thread,
+    turn,
+    goal,
+    data: {
+      thread: threadId,
+      project: fingerprint(thread.cwd),
+      turn: turn.id,
+      goal: goal ? fingerprint(goal.createdAt, goal.objective) : null,
+      goalStatus: goal?.status ?? null,
+      step: items?.at(-1)?.id ?? null,
+      waiting: !!thread.status.activeFlags?.length || !!items?.some((i) => i.questions?.length),
+      safe: !!items?.length && items.every(canResumeStep) && (!goal || goal.status === 'active'),
+    },
+  };
+}
+export async function captureTask(rpc: Rpc, task: DesktopTask): Promise<Checkpoint> {
+  const { thread, turn, data } = await inspectTask(rpc, task.threadId);
+  if (
+    thread.cwd !== task.cwd ||
+    turn.id !== task.turnId ||
+    turn.status !== 'inProgress' ||
+    thread.status.type !== 'active' ||
+    task.operation !== 'inProgress'
+  )
+    throw Error('Task changed');
+  // Some servers omit all live items until the turn ends. Only a continuously
+  // observed turn can use that representation. Verify the saved items after interrupt.
+  const observed =
+    task.observedStart &&
+    turn.items?.length === 0 &&
+    (!data.goalStatus || data.goalStatus === 'active');
+  return {
+    ...data,
+    step: data.step ?? task.lastStep ?? null,
+    commands: [...task.commands],
+    waiting: data.waiting || task.waiting,
+    safe: (data.safe || observed) && !task.unsafe,
+    stage: 'saved',
+  };
+}
+export async function confirmInterruption(rpc: Rpc, record: Checkpoint) {
+  const { data, turn, thread } = await inspectTask(rpc, record.thread);
+  if (
+    turn.status !== 'interrupted' ||
+    turn.id !== record.turn ||
+    data.goal !== record.goal ||
+    data.project !== record.project ||
+    !turn.items?.length ||
+    !turn.items.every(canResumeStep) ||
+    data.waiting ||
+    thread.status.type !== 'idle' ||
+    (data.goalStatus && !['active', 'paused'].includes(data.goalStatus))
+  )
+    return false;
+  record.step = data.step;
+  return true;
+}
+// During a command the live history can end at the preceding item.
+// After reopening, Codex may append the command with its terminal status.
+// Permit only command IDs already seen on this exact turn.
+function matchesInterruptedSteps(
+  record: Checkpoint,
+  items: { id?: string; type: string }[] | undefined,
+) {
+  if (!items?.length) return false;
+  if (!record.step || items.at(-1)?.id === record.step) return true;
+  const index = items.findLastIndex((i) => i.id === record.step);
+  return (
+    index >= 0 &&
+    items
+      .slice(index + 1)
+      .every((i) => i.type === 'commandExecution' && !!i.id && record.commands?.includes(i.id))
+  );
+}
+type Guard = () => boolean;
+export async function activatePausedGoal(rpc: Rpc, threadId: string, origin: 'automatic' | 'user') {
+  const reply = await rpc.request('thread/goal/set', { threadId, status: 'active', origin });
+  return z.object({ goal: z.object({ status: z.literal('active') }) }).safeParse(reply).success;
+}
+export async function recoverTask(
+  rpc: Rpc,
+  record: Checkpoint,
+  valid: Guard,
+  persist: () => void,
+  wait: (ms: number) => Promise<void> = delay,
+) {
+  const mark = (stage: Checkpoint['stage']) => {
+    record.stage = stage;
+    persist();
+    return stage;
+  };
+  if (!record.safe || record.waiting || record.stage !== 'saved' || !valid()) return mark('review');
+  // Commit intent before every mutation. A timeout/crash must never replay it.
+  const inspect = async () => {
+    const state = await inspectTask(rpc, record.thread);
+    const { thread, turn, data } = state;
+    if (
+      !valid() ||
+      data.project !== record.project ||
+      data.waiting ||
+      thread.status.type === 'systemError'
+    )
+      return 'review' as const;
+    // A naturally completed turn can clear its goal before we observe it.
+    if (turn.status === 'completed' || (turn.id !== record.turn && turn.status === 'inProgress'))
+      return 'natural' as const;
+    if (
+      data.goal !== record.goal ||
+      turn.id !== record.turn ||
+      thread.status.type === 'active' ||
+      turn.status !== 'interrupted' ||
+      !matchesInterruptedSteps(record, turn.items) ||
+      !turn.items?.length ||
+      !turn.items.every(canResumeStep) ||
+      (data.goalStatus && data.goalStatus !== 'active' && data.goalStatus !== 'paused')
+    )
+      return 'review' as const;
+    return state;
+  };
+  const threadId = record.thread;
+  await wait(2500);
+  let state = await inspect();
+  if (typeof state === 'string') return mark(state);
+  if (state.thread.status.type === 'notLoaded') {
+    mark('attached');
+    await rpc.request('thread/resume', { threadId, excludeTurns: true });
+    await wait(3000);
+    state = await inspect();
+    if (typeof state === 'string') return mark(state);
+  }
+  if (state.thread.status.type !== 'idle') return mark('review');
+  if (state.goal?.status === 'paused') {
+    if (record.goalStatus !== 'active' || !valid()) return mark('review');
+    mark('activated');
+    await activatePausedGoal(rpc, threadId, 'automatic');
+  }
+  await wait(3000);
+  state = await inspect();
+  if (typeof state === 'string') return mark(state);
+  if (
+    !valid() ||
+    state.thread.status.type !== 'idle' ||
+    (state.goal && state.goal.status !== 'active')
+  )
+    return mark('review');
+  mark('sent');
+  const answer = await rpc.request('turn/start', {
+    threadId,
+    turnTrigger: 'resume_interrupted_task',
+    input: [],
+  });
+  const result = z.object({ turn: z.object({ id: z.string().min(1) }) }).parse(answer);
+  if (result.turn.id === record.turn) throw Error('No new turn');
+  return record.stage;
+}

@@ -1,0 +1,12 @@
+# Add files here to ignore them from prettier formatting
+/dist
+/out
+/release-assets
+/playwright-report
+/test-results
+/coverage
+/.vite
+/.vitest
+/.tanstack
+/src/routeTree.gen.ts
+/.impeccable

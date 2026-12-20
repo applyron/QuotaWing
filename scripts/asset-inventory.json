@@ -1,0 +1,27 @@
+{
+  "generatorSource": "images/logo.svg",
+  "traySource": "images/tray.svg",
+  "generatorOutputs": ["images/icon.png", "images/icon.ico", "images/tray.png"],
+  "releaseInputs": [
+    {
+      "path": "images/icon.ico",
+      "owners": ["electron-packager:win32", "nsis"]
+    },
+    {
+      "path": "images/icon.png",
+      "owners": ["electron-packager:linux", "dpkg-deb"]
+    }
+  ],
+  "runtimeMirrors": [
+    {
+      "source": "images/icon.png",
+      "target": "src/assets/icon.png",
+      "owner": "renderer-window-icon"
+    },
+    {
+      "source": "images/tray.png",
+      "target": "src/assets/tray.png",
+      "owner": "electron-tray"
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "target": "ESNext",
+    "module": "ESNext",
+    "lib": ["dom", "ESNext"],
+    "composite": true,
+    "declaration": true,
+    "sourceMap": true,
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "rootDir": "../..",
+    "tsBuildInfoFile": "../../dist/tsconfig.tsbuildinfo",
+    "paths": {
+      "@/*": ["../../src/*"]
+    },
+    "outDir": "../../dist",
+    "moduleResolution": "bundler",
+    "rewriteRelativeImportExtensions": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "../../src/**/*",
+    "../../scripts/**/*.mts",
+    "../../types/**/*.d.ts",
+    "../../package.json",
+    "../performance/**/*.json",
+    "../forge/**/*.ts",
+    "../vite/**/*.mts",
+    "../vite/**/*.ts"
+  ]
+}

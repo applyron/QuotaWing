@@ -1,0 +1,73 @@
+<p align="center">
+  <img src="images/logo.svg" width="80" alt="">
+</p>
+<h1 align="center">QuotaWing</h1>
+<p align="center">
+  See your remaining Codex quota, compare accounts and switch from the system tray.
+</p>
+<p align="center">
+  <strong>English</strong> · <a href="README.tr.md">Türkçe</a> &nbsp; | &nbsp;
+  <a href="#install">Install</a> · <a href="#privacy-and-recovery">Privacy &amp; recovery</a> · <a href="CONTRIBUTING.md">Contribute</a>
+</p>
+
+![QuotaWing dashboard showing the active account, five-hour and weekly quotas, upcoming resets and a suggested account](docs/screenshots/overview-en.png)
+
+**QuotaWing** is a desktop app for people who manage their own Codex accounts on one computer. Developed and distributed by **Applyron**. Independent of OpenAI, with no affiliation or endorsement.
+
+|                                               Compare accounts in dark mode                                                |                                                 Choose what runs automatically                                                  |
+| :------------------------------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------------------------------: |
+| [![Accounts with quota bars, filters and reset times](docs/screenshots/accounts-en.png)](docs/screenshots/accounts-en.png) | [![General settings with connection and recovery controls](docs/screenshots/settings-en.png)](docs/screenshots/settings-en.png) |
+
+_Screenshots use sample accounts. Select an image to see it at full size._
+
+## Install
+
+Open **Releases** on this repository. Download the package for your system and its matching SHA256SUMS file. Check the hash before installing. These builds are unsigned.
+
+| Platform    | Package | How to install                                                                                                                                                          |
+| ----------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux x64   | DEB     | On Debian or Ubuntu, run `sudo apt install ./QuotaWing_*_linux_x64.deb` in a folder with one downloaded version.                                                        |
+| Linux x64   | ZIP     | Extract into a dedicated folder, keep all files together and run `./quotawing`. Requires a compatible Linux desktop with glibc and Electron dependencies.               |
+| Windows x64 | EXE     | Run the per-user installer, then open QuotaWing from Start. Windows support is experimental. The installer was checked under Wine, with native Windows testing pending. |
+
+On Linux, run `sha256sum -c SHA256SUMS_linux_x64.txt --ignore-missing` and check that the file you downloaded reports OK. On Windows, compare `Get-FileHash .\QuotaWing_*_windows_x64_setup.exe` with the Windows checksum. A checksum from the same download location only checks integrity.
+
+1. Install the [Codex CLI](https://developers.openai.com/codex/cli/) and make sure `codex --version` works. QuotaWing uses your system installation. Unlock your system credential store. Linux needs a working Secret Service provider.
+2. Open **Accounts → Add Codex Account** and sign in. Review the account and workspace before activating it. Switching changes the local Codex session. Save ongoing work first.
+3. Leave QuotaWing running. Eligible accounts refresh every five minutes. Connected sessions can report changes sooner. **Last used** records an observed quota drop. A missing reading or reset count means the service did not provide a usable value.
+
+The **orange area of the tray icon** tracks the remaining five-hour quota, or the weekly quota on weekly-only plans. Gray can mean zero or unavailable data. Check the tooltip for details. Use **Ctrl+Shift+Space** for quick switching, **Ctrl+K** for commands and **Ctrl+Shift+F9** for privacy mode. If your desktop reserves a shortcut, use the tray menu.
+
+## Desktop connection and automation
+
+**Settings → General → ChatGPT and Codex connection** is enabled by default in packaged installs. It is experimental. On first launch QuotaWing can back up and adapt supported personal launchers. Open ChatGPT or Codex normally after setup. If already open, finish your work and fully reopen the app. Existing sessions without a compatible connection cannot be attached retroactively.
+
+- **Linux** supports recognized ChatGPT layouts launched through `/usr/bin/chatgpt` or `/opt/chatgpt/chatgpt`. The terminal integration needs the personal launcher in `~/.local/bin` to take precedence. Other paths and shells may bypass it.
+- **Windows** supports eligible personal desktop and Start menu shortcuts pointing directly to the recognized app without extra arguments. Shared terminal launching is Linux-only.
+- **To undo**, turn the connection off before moving or uninstalling QuotaWing. This disables both automation options and restores managed launchers. Check manually edited shortcuts separately. Linux originals are kept beside replaced files under `.quotawing-original-*` until restored.
+
+**Automatic switching** and **same-account recovery** are separate and off by default. When enabled, switching watches for 5% or less remaining in the five-hour window, or the weekly window on confirmed weekly-only plans. It needs fresh data and a verified, non-archived candidate with more than 10% left in each applicable window. Unknown quotas, pending approvals and unsafe states can prevent a switch.
+
+> [!WARNING]
+> Switching can interrupt a running command, reopen ChatGPT and try to resume work on a different account, including another team. All connected projects are in scope. Task history may cross workspace boundaries. Check unfinished commands for side effects before retrying. Recovery and uninterrupted execution are not guaranteed.
+
+Check your [OpenAI terms](https://openai.com/policies/row-terms-of-use/), [European terms](https://openai.com/policies/eu-terms-of-use/) or [organization agreement](https://openai.com/policies/services-agreement/) before enabling automation. Restrictions on avoiding usage limits may apply to switching. Use only authorized accounts and workflows. Leave automation off if permission is unclear.
+
+## Telegram · optional
+
+In **Settings → Notifications → Telegram**, enter a dedicated bot token and select **Pair**. Send the displayed code to your own bot in a private chat within three minutes. Verify the chat with **Send test message**. The app polls while running. Use a bot without another listener or webhook.
+
+By default Telegram is disconnected. Notifications can send event types and short project and task identifiers. Enabling details can send project names, questions, choices and action summaries. Replies and one-time decisions can affect real tasks across **all** connected accounts and projects. Status queries and resuming a paused goal have separate controls.
+
+[Bot chats](https://core.telegram.org/bots/faq) are not end-to-end encrypted. Protect your Telegram account and never share bot tokens or pairing codes. **Disconnect** stops polling. **Delete data** removes the local token and preferences. If exposed, revoke the token through [BotFather](https://t.me/BotFather). Remove earlier messages separately in Telegram.
+
+## Privacy and recovery
+
+- **Local data.** Account credentials are encrypted in `~/.quotawing/codex.db` using a key protected by the system vault. Labels, usage history, settings and logs may remain readable. Protect the entire profile, including `~/.config/quotawing` on Linux or `%APPDATA%\QuotaWing` on Windows, and Codex's own `auth.json`. Privacy mode masks account details and limits Telegram to summaries.
+- **Back up.** Under **Settings → Data → Create backup**, choose a password of at least 12 characters. Keep the verified `.cax` archive and password separately. It includes sessions, labels, order and priorities. App preferences, history and the bot token stay out. Scheduled backups run while the app is open.
+- **Restore.** Unlock the vault, choose **Preview backup**, check the counts and select **Add missing accounts** within two minutes. Existing records and the active session are preserved. Sign in again if a session expired. Lost passwords cannot be recovered. If the vault is unavailable, restore access before changing any data.
+- **Remove.** Disconnect integrations, then choose **Settings → Removal → Prepare for removal**. Keeping data is the default. Only choose permanent deletion after checking your backup. Uninstall the package or remove the extracted ZIP folder. Manage exported backups separately.
+
+## License
+
+[MIT](LICENSE) for QuotaWing code and original artwork. [Public Sans](src/assets/fonts/OFL.txt) and [Manrope](src/assets/fonts/Manrope-OFL.txt) retain their font licenses. Packages include third-party notices in `resources/THIRD_PARTY_NOTICES.txt` alongside separate Electron and Chromium notices. The software license does not grant rights to third-party services.
