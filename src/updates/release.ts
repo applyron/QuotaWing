@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { z } from 'zod';
 
-const repository = 'ahmetfarukturkoglu/QuotaWing';
+const repository = 'applyron/QuotaWing';
 const api = 'https://api.github.com/repos/' + repository + '/releases/latest';
 const stable = /^v(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})$/;
 const release = z.object({

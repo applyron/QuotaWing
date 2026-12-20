@@ -22,7 +22,7 @@ _Screenshots use sample accounts. Select an image to see it at full size._
 
 ## Install
 
-Open [Releases](https://github.com/ahmetfarukturkoglu/QuotaWing/releases/latest). Download the package for your system and its matching SHA256SUMS file. Check the hash before installing. These builds are unsigned.
+Open [Releases](https://github.com/applyron/QuotaWing/releases/latest). Download the package for your system and its matching SHA256SUMS file. Check the hash before installing. These builds are unsigned.
 
 **Settings → Advanced → Updates** defaults to desktop notifications. QuotaWing checks GitHub for a stable release at startup and every six hours without sending account or project data. Choose **Manual only** to stop scheduled checks or **Install automatically** to download and verify the package against GitHub’s SHA-256 digest. Automatic installation waits for the tray and for tracked tasks and approvals to finish. Windows runs the per-user installer silently. Linux ZIP installations need a dedicated user-owned folder and `bsdtar` or `unzip`. The previous folder is kept alongside it. DEB updates open the system installer for approval.
 

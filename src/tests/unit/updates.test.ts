@@ -13,8 +13,7 @@ const asset = {
   state: 'uploaded',
   size: payload.length,
   digest: 'sha256:' + createHash('sha256').update(payload).digest('hex'),
-  browser_download_url:
-    'https://github.com/ahmetfarukturkoglu/QuotaWing/releases/download/v1.10.0/' + name,
+  browser_download_url: 'https://github.com/applyron/QuotaWing/releases/download/v1.10.0/' + name,
 };
 const release = { draft: false, prerelease: false, tag_name: 'v1.10.0', assets: [asset] };
 const selected = selectRelease(release, '1.9.0', 'zip')!;
