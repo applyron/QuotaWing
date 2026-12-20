@@ -245,15 +245,18 @@ export class DesktopAutomation {
       }
       this.observed = signature;
     }
-    if (tasks.some((t) => t.waiting)) return this.report('waiting');
-    if (
-      tasks.some(
-        (t) => t.unsafe || t.operation !== 'inProgress' || (t.goal && t.goal !== 'active'),
-      ) ||
-      (snapshot && !safe(snapshot))
-    )
-      return this.report('unsafe');
-    if (!opts.autoSwitch) return this.report('watching');
+    const interruptionBlock = () => {
+      if (tasks.some((t) => t.waiting) || snapshot?.tasks.some((t) => t.waiting)) return 'waiting';
+      if (
+        tasks.some(
+          (t) => t.unsafe || t.operation !== 'inProgress' || (t.goal && t.goal !== 'active'),
+        ) ||
+        (snapshot && !safe(snapshot))
+      )
+        return 'unsafe';
+      return null;
+    };
+    if (!opts.autoSwitch) return this.report(interruptionBlock() ?? 'watching');
     if (!this.archived) return this.report('checking');
     const now = Date.now();
     const window = quotaDecision(link.sample, now).window;
@@ -271,6 +274,9 @@ export class DesktopAutomation {
       this.notified = '';
       return this.report('ready');
     }
+    // A temporary tool operation only affects rotation once a switch is due.
+    const block = interruptionBlock();
+    if (block) return this.report(block);
     const last = z
       .object({
         user: z.string(),

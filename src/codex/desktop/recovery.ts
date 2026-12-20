@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import { canResumeStep, threadSchema, type DesktopTask } from './tasks';
+import { canResumeStep, pendingQuestion, threadSchema, type DesktopTask } from './tasks';
 import type { Rpc } from './session';
 
 const goalSchema = z.object({
@@ -53,7 +53,7 @@ export async function inspectTask(rpc: Rpc, threadId: string) {
       goal: goal ? fingerprint(goal.createdAt, goal.objective) : null,
       goalStatus: goal?.status ?? null,
       step: items?.at(-1)?.id ?? null,
-      waiting: !!thread.status.activeFlags?.length || !!items?.some((i) => i.questions?.length),
+      waiting: !!thread.status.activeFlags?.length || pendingQuestion(items ?? []),
       safe: !!items?.length && items.every(canResumeStep) && (!goal || goal.status === 'active'),
     },
   };

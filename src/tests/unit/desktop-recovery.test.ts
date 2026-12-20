@@ -99,10 +99,8 @@ describe('desktop task recovery', () => {
       apply('one', 'completed');
       expect(task.unsafe).toBe(true);
       apply('two', 'failed');
-      expect(task.unsafe).toBe(true);
-      apply('two', 'completed');
       expect(task.unsafe).toBe(false);
-      Object.assign(state.items[0], { type, id: 'two', status: 'completed' });
+      Object.assign(state.items[0], { type, id: 'two', status: 'failed' });
       const record = await captureTask(rpc, task);
       expect(record.safe).toBe(true);
       state.turn = 'interrupted';
@@ -170,6 +168,37 @@ describe('desktop task recovery', () => {
       expect(state.requests).toEqual(match ? ['turn/start'] : []);
     },
   );
+  it('keeps the newest unanswered question and respects independent approval flags', async () => {
+    const { rpc, task, state } = fixture();
+    const question = { id: 'q', type: 'agentMessage', questions: [{}], text: '' };
+    const apply = (item: (typeof state.items)[number]) => {
+      state.items.push(item);
+      task.apply({ method: 'item/completed', params: { threadId: 't', turnId: 'a', item } });
+    };
+    apply(question);
+    apply({ id: 'r', type: 'reasoning', text: '' });
+    expect((await captureTask(rpc, task)).waiting).toBe(true);
+    apply({ id: 'u', type: 'userMessage', text: '' });
+    expect(task.waiting).toBe(false);
+    expect((await captureTask(rpc, task)).waiting).toBe(false);
+    task.status = { type: 'active', activeFlags: ['waitingOnApproval'] };
+    expect((await captureTask(rpc, task)).waiting).toBe(true);
+    task.status = { type: 'active' };
+    apply({ ...question, id: 'q2' });
+    expect((await captureTask(rpc, task)).waiting).toBe(true);
+  });
+  it('retains the block on unknown steps and unfinished tools', async () => {
+    for (const [type, status] of [
+      ['unknown', 'completed'],
+      ['imageGeneration', 'inProgress'],
+      ['collabAgentToolCall', 'inProgress'],
+      ['fileChange', 'inProgress'],
+    ]) {
+      const { rpc, task, state } = fixture();
+      Object.assign(state.items[0], { type, status });
+      expect((await captureTask(rpc, task)).safe).toBe(false);
+    }
+  });
   it('blocks pending approval, even without status flags', async () => {
     const { rpc, task, state } = fixture();
     task.apply({

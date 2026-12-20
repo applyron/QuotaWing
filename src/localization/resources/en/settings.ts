@@ -163,7 +163,7 @@ export const enSettings = {
         checking: 'Checking the ChatGPT connection and tasks.',
         noQuota: 'Waiting for current quota information.',
         waiting: 'A task needs a reply or approval. Checks will resume once you respond.',
-        unsafe: 'An action cannot be interrupted safely yet. Checks will resume when it finishes.',
+        unsafe: 'A task cannot be paused yet. QuotaWing will check its status again.',
         unavailable: 'Could not verify the active account. Check your account in ChatGPT.',
         noTarget: 'No other account with enough quota could be verified.',
         ready: 'Automatic switching is on. Monitoring remaining quota.',

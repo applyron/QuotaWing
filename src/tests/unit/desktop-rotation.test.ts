@@ -76,7 +76,7 @@ it('at 5% skips a stale recommendation, switches teams and resumes both projects
       },
     },
   });
-  const rows = [row('a', 95), row('stale', 2), row('b', 24)];
+  const rows = [row('a', 94), row('stale', 2), row('b', 24)];
   fixture.list.mockResolvedValue(rows);
   fixture.probe.mockRejectedValueOnce(Error('expired')).mockResolvedValue({
     status: { ...rows[2].snapshot, liveAccountIdentityKey: getCodexRecordIdentityKey(rows[2]) },
@@ -84,6 +84,17 @@ it('at 5% skips a stale recommendation, switches teams and resumes both projects
   fixture.switch.mockResolvedValue({ code: 'completed' });
   fixture.active.mockResolvedValue({ ...rows[2], isActive: true });
   const scope = { account: 'user', workspace: 'a', instance: '10/11/12' };
+  const history = (id: string) =>
+    id === 'one'
+      ? [
+          { type: 'agentMessage', id: 'question', questions: [{}] },
+          { type: 'userMessage', id: 'answer' },
+          { type: 'webSearch', id: 'search' },
+        ]
+      : [
+          { type: 'imageView', id: 'view' },
+          { type: 'fileChange', id: 'patch', status: 'completed' },
+        ];
   const tasks = new Map(
     ['one', 'two'].map((id) => [
       id,
@@ -95,7 +106,10 @@ it('at 5% skips a stale recommendation, switches teams and resumes both projects
           {
             id: 'turn-' + id,
             status: 'inProgress',
-            items: [{ id: 'cmd-' + id, type: 'commandExecution', status: 'inProgress' }],
+            items: [
+              ...history(id),
+              { id: 'cmd-' + id, type: 'commandExecution', status: 'inProgress' },
+            ],
           },
         ],
       }),
@@ -132,6 +146,7 @@ it('at 5% skips a stale recommendation, switches teams and resumes both projects
                     id: task.turnId,
                     status: task.operation,
                     items: [
+                      ...history(task.threadId),
                       {
                         id: 'cmd-' + task.threadId,
                         type: 'commandExecution',
@@ -169,8 +184,26 @@ it('at 5% skips a stale recommendation, switches teams and resumes both projects
   });
   const signal = vi.fn();
   const automation = new DesktopAutomation(desktop, signal);
+  const patch = (status: string) =>
+    tasks.get('two')!.apply({
+      method: status === 'inProgress' ? 'item/started' : 'item/completed',
+      params: {
+        threadId: 'two',
+        turnId: 'turn-two',
+        item: { id: 'patch', type: 'fileChange', status },
+      },
+    });
+  patch('inProgress');
   automation.setArchived([]);
   automation.configure({ autoSwitch: true, recoverOnRestart: false });
+  await vi.waitFor(() => expect(desktop.automationStatus?.().state).toBe('ready'));
+  expect(fixture.probe).not.toHaveBeenCalled();
+  rows[0].snapshot.quota.primary.usedPercent = 95;
+  desktop.onActivity?.();
+  await vi.waitFor(() => expect(desktop.automationStatus?.().state).toBe('unsafe'));
+  expect(fixture.stop).not.toHaveBeenCalled();
+  patch('completed');
+  desktop.onActivity?.();
   await vi.waitFor(() => expect(signal).toHaveBeenCalled(), { timeout: 2000 });
   expect(signal.mock.calls).toEqual([['done']]);
   expect(fixture.probe).toHaveBeenCalledTimes(2);

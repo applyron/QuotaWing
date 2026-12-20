@@ -15,18 +15,59 @@ const item = z.object({
   questions: z.array(z.unknown()).nullish(),
   status: z.unknown().optional(),
 });
-const passive = new Set(['userMessage', 'agentMessage', 'reasoning', 'plan', 'contextCompaction']);
-const operations = new Set(['fileChange', 'mcpToolCall', 'dynamicToolCall']);
-const commandStates = new Set(['inProgress', 'completed', 'failed', 'interrupted', 'declined']);
+// These items have no operation status in the Codex protocol. In particular,
+// image views and web searches never acquire a "completed" status in history.
+const passive = new Set([
+  'userMessage',
+  'agentMessage',
+  'reasoning',
+  'plan',
+  'contextCompaction',
+  'imageView',
+  'webSearch',
+  'sleep',
+  'hookPrompt',
+  'functionCallOutput',
+  'enteredReviewMode',
+  'exitedReviewMode',
+  'subAgentActivity',
+]);
+const operations = new Set([
+  'commandExecution',
+  'fileChange',
+  'mcpToolCall',
+  'dynamicToolCall',
+  'collabAgentToolCall',
+  'imageGeneration',
+]);
 
-// A command can be interrupted with its turn. Recovery asks the agent to
-// inspect its effects and never executes a stored command itself.
+// Only a running command can be interrupted with its turn. Resume the turn
+// through Codex without sending any command or replaying tool calls.
 export function canResumeStep(step: z.infer<typeof item>) {
-  if (step.type === 'commandExecution')
-    return !!step.id && typeof step.status === 'string' && commandStates.has(step.status);
+  if (passive.has(step.type)) return true;
+  if (!step.id || !operations.has(step.type)) return false;
+  switch (step.status) {
+    case 'completed':
+    case 'failed':
+      return true;
+    case 'declined':
+      return step.type === 'commandExecution' || step.type === 'fileChange';
+    case 'interrupted':
+      return step.type === 'commandExecution' || step.type === 'collabAgentToolCall';
+    case 'inProgress':
+      return step.type === 'commandExecution';
+    default:
+      return false;
+  }
+}
+
+// A reply can be appended inside the same turn. Use the same ordering for
+// live events and recovery snapshots, independently of native approval flags.
+export function pendingQuestion(items: z.infer<typeof item>[]) {
   return (
-    passive.has(step.type) ||
-    (!!step.id && operations.has(step.type) && step.status === 'completed')
+    items.findLast(
+      (i) => i.type === 'userMessage' || (i.type === 'agentMessage' && !!i.questions?.length),
+    )?.type === 'agentMessage'
   );
 }
 

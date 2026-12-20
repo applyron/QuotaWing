@@ -165,7 +165,7 @@ export const trSettings = {
         noQuota: 'Güncel kota bilgisi bekleniyor.',
         waiting: 'Bir görev yanıt veya onay bekliyor. Yanıt verdiğinizde kontrol devam edecek.',
         unsafe:
-          'Bir işlem henüz güvenle durdurulamıyor. İşlem tamamlanınca tekrar kontrol edilecek.',
+          'Bir görev henüz duraklatılamıyor. QuotaWing görev durumunu yeniden kontrol edecek.',
         unavailable: 'Etkin hesap doğrulanamadı. ChatGPT’deki hesabı kontrol edin.',
         noTarget: 'Şu an yeterli kotası olan başka bir hesap doğrulanamadı.',
         ready: 'Otomatik geçiş açık. Kalan kota izleniyor.',
