@@ -115,7 +115,7 @@ export const enSettings = {
         quiet: 'Send silently',
         group: 'Group recent status updates',
         details:
-          'Share project names, short questions and action summaries. Allow replies and one-time decisions from Telegram.',
+          'Allow replies and one-time approvals in Telegram. The paired chat receives questions, choices, project names, commands, file paths and requested permissions.',
         status: 'Show task status with /status',
         resume: 'Allow resuming a selected paused goal',
       },

@@ -118,6 +118,7 @@ export class BotApi {
       chat_id: owner,
       message_id: message,
       text,
+      link_preview_options: { is_disabled: true },
       reply_markup: { inline_keyboard: [] },
     });
   }

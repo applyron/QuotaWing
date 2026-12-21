@@ -95,8 +95,7 @@ export function answer(card: Card, u: Update, bot: number) {
   const text = msg.text?.trim();
   if (
     !text ||
-    text.length > 1000 ||
-    text.startsWith('/') ||
+    /^\/(?:start|status)(?:@\w+)?(?:\s|$)/i.test(text) ||
     Array.from(text).some((c) => c.charCodeAt(0) < 32 && c !== '\n' && c !== '\t')
   )
     return;

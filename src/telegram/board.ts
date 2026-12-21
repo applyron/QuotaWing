@@ -1,10 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import path from 'node:path';
+import { cardMessage, taskLabel, messageParts, outcomeMessage } from './messages';
 import type { TelegramPrefs, telegramEvents } from '../types/telegram';
 import { BotApi, privateSender, type Update } from './api';
-import { answer, deliver, offers, page, stillCurrent, type Card, type Offer } from './actions';
+import { answer, deliver, offers, stillCurrent, type Card, type Offer } from './actions';
 import { fingerprint, inspectTask } from '../codex/desktop/recovery';
-import { displayable } from '../codex/desktop/prompts';
 import { criticalPeriod } from '../codex/desktop/decision';
 import { sharedDesktop } from '../codex/desktop/service';
 import { managedInstance } from '../codex/desktop/managed';
@@ -45,14 +44,23 @@ export class Board {
     return this.ctx.text();
   }
   private label(t: DesktopTask) {
-    const name = path.basename(t.cwd);
-    const project =
-      this.ctx.prefs.details && displayable(name) ? name : '#' + fingerprint(t.cwd).slice(0, 6);
-    return project + ' · ' + fingerprint(t.threadId).slice(0, 6);
+    return taskLabel(t, this.words, this.ctx.prefs.details);
   }
   private event(e: Event, t?: DesktopTask) {
     if (this.ctx.prefs.events.includes(e))
-      this.backlog.push((t ? this.label(t) + ' · ' : '') + this.words[e]);
+      this.backlog.push(
+        [
+          this.words[e],
+          t && this.label(t),
+          e === 'paused' &&
+            t?.goal === 'paused' &&
+            this.ctx.prefs.resume &&
+            this.ctx.prefs.status &&
+            '/status → ' + this.words.resume,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      );
   }
   private async verified(link: Link) {
     const active = await CodexAccountStore.getActiveAccount();
@@ -67,8 +75,14 @@ export class Board {
   }
   private async send(text: string, buttons?: { text: string; callback_data: string }[]) {
     const c = this.ctx;
+    const parts = messageParts(text);
+    const last = parts.pop()!;
+    for (const part of parts) {
+      if (!c.current()) throw Error('Stopped');
+      await c.api.send(c.owner, part, c.prefs.quiet);
+    }
     if (!c.current()) throw Error('Stopped');
-    return c.api.send(c.owner, text, c.prefs.quiet, buttons);
+    return c.api.send(c.owner, last, c.prefs.quiet, buttons);
   }
   private async retire(message: number, text: string) {
     const c = this.ctx;
@@ -98,28 +112,9 @@ export class Board {
       nonce: randomBytes(15).toString('base64url'),
       message: 0,
     };
-    const p = page(card);
-    const kind = o.goal ? 'resume' : (o.prompt?.kind ?? (o.ticket?.kind || 'async'));
-    const title = this.label(o.task) + ' · ' + w[kind];
-    if (!o.goal && (!c.prefs.details || !o.prompt)) {
-      await this.send(title + '\n' + w.local);
-      return;
-    }
-    const summary =
-      o.prompt && 'summary' in o.prompt
-        ? kind === 'permission'
-          ? w.network
-          : o.prompt.summary
-        : p.title;
-    const buttons = p.labels.map((value, i) => ({
-      text:
-        o.prompt && 'questions' in o.prompt
-          ? value
-          : w[value as 'accept' | 'decline' | 'cancel' | 'resume'],
-      callback_data: card.nonce + '.' + i,
-    }));
-    const text = [title, summary, p.free ? w.reply : '', w.until].filter(Boolean).join('\n');
+    const { text, buttons } = cardMessage(card, w, c.prefs.details);
     card.message = await this.send(text, buttons);
+    if (!buttons) return;
     if (!c.current() || !stillCurrent(o, Date.now())) {
       await this.retire(card.message, w.closed);
       return;
@@ -127,8 +122,22 @@ export class Board {
     const receipt = c.receipts.find((r) => r.key === o.key);
     if (!receipt) throw Error('No receipt');
     receipt.message = card.message;
+    receipt.at = card.created;
     c.save();
     this.cards.set(card.message, card);
+  }
+  private async requests(t: DesktopTask, current: () => boolean, refresh = false) {
+    for (const o of offers(t, Date.now())) {
+      const e = o.ticket && o.ticket.kind !== 'input' ? 'approval' : 'question';
+      if (!current() || !this.ctx.prefs.events.includes(e) || !stillCurrent(o, Date.now()))
+        continue;
+      if (refresh && this.ctx.prefs.details && o.prompt) {
+        const old = this.ctx.receipts.find((r) => r.key === o.key);
+        if (old && !old.message && Date.now() - old.at >= 300000)
+          this.ctx.receipts.splice(this.ctx.receipts.indexOf(old), 1);
+      }
+      if (this.reserve(o.key)) await this.present(o);
+    }
   }
   private reserve(key: string) {
     const c = this.ctx;
@@ -153,8 +162,20 @@ export class Board {
         !user ||
         link?.index.tasks.get(o.task.threadId) !== o.task ||
         !stillCurrent(o, Date.now())
-      )
-        await this.retire(m, this.words.closed);
+      ) {
+        const closed =
+          Date.now() < o.expires
+            ? this.words.closed
+            : this.ctx.prefs.status
+              ? this.words.refresh
+              : this.words.expired;
+        await this.retire(
+          m,
+          user && this.ctx.current() && link?.index.tasks.get(o.task.threadId) === o.task
+            ? outcomeMessage(card, this.words, this.ctx.prefs.details, closed)
+            : this.words.closed,
+        );
+      }
     }
     if (!user || !link) {
       if (this.connected && !link) this.event('lost');
@@ -194,16 +215,7 @@ export class Board {
           )
             this.event('done', t);
         }
-        for (const o of offers(t, Date.now())) {
-          const e = o.ticket && o.ticket.kind !== 'input' ? 'approval' : 'question';
-          if (
-            !this.ctx.prefs.events.includes(e) ||
-            !stillCurrent(o, Date.now()) ||
-            !this.reserve(o.key)
-          )
-            continue;
-          await this.present(o);
-        }
+        await this.requests(t, user.current);
       }
     }
     if (!this.backlog.length) return;
@@ -213,28 +225,35 @@ export class Board {
     }
     if (Date.now() < this.nextFlush) return;
     this.nextFlush = 0;
-    await this.send(this.backlog.splice(0, this.ctx.prefs.group ? 12 : 1).join('\n'));
+    const batch = this.backlog.slice(0, this.ctx.prefs.group ? 10 : 1);
+    await this.send(batch.join('\n\n'));
+    this.backlog.splice(0, batch.length);
   }
   private async status() {
     if (!this.ctx.prefs.status || Date.now() - this.lastStatus < 5000) return;
     this.lastStatus = Date.now();
     const link = sharedDesktop.connection();
     const scope = link && (await this.verified(link));
-    if (!link || !scope) return this.send(this.words.empty);
+    if (!link || !scope) return this.send(this.words.disconnected);
     const lines: string[] = [];
     for (const t of link.index.tasks.values()) {
       if (!scope.current()) continue;
       const paused = t.goal === 'paused' && !t.waiting && t.status.type === 'idle';
-      const state = t.waiting
-        ? 'waiting'
-        : paused
-          ? 'paused'
-          : t.status.type === 'active'
-            ? 'active'
-            : t.operation === 'failed'
-              ? 'error'
-              : 'idle';
-      lines.push(this.label(t) + ' · ' + this.words[state]);
+      if (t.waiting) await this.requests(t, scope.current, true);
+      const phase = t.summary().phase;
+      const state = (
+        {
+          question: 'question',
+          approval: 'approval',
+          both: 'waiting',
+          running: 'active',
+          paused: 'paused',
+          failed: 'error',
+          complete: 'done',
+          idle: 'idle',
+        } as const
+      )[phase];
+      lines.push(this.words[state] + '\n' + this.label(t));
       if (paused && this.ctx.prefs.resume && t.turnId) {
         const info = await inspectTask(link.rpc, t.threadId);
         if (
@@ -260,14 +279,16 @@ export class Board {
           }
         }
       }
-      if (lines.length === 20) {
+      if (lines.length === 10) {
         if (!scope.current()) return;
-        await this.send(lines.join('\n'));
+        await this.send(this.words.status + '\n\n' + lines.join('\n\n'));
         lines.length = 0;
       }
     }
     if (scope.current() && (lines.length || !link.index.tasks.size))
-      await this.send(lines.join('\n') || this.words.empty);
+      await this.send(
+        lines.length ? this.words.status + '\n\n' + lines.join('\n\n') : this.words.empty,
+      );
   }
   async handle(u: Update) {
     const c = this.ctx;
@@ -324,6 +345,13 @@ export class Board {
         if (more) {
           await this.present(o, answers);
           outcome = this.words.next;
+        } else if (o.goal) outcome = this.words.resumed;
+        else if (o.prompt && 'decisions' in o.prompt) {
+          const label =
+            value === 'accept' && o.prompt.kind === 'permission'
+              ? this.words.grant
+              : this.words[value as 'accept' | 'decline' | 'cancel'];
+          outcome = this.words.resolved + ' · ' + label;
         } else outcome = this.words.resolved;
       } else outcome = this.words.check;
     } catch {
@@ -332,7 +360,9 @@ export class Board {
       try {
         await this.retire(
           card.message,
-          c.current() ? this.label(o.task) + ' · ' + outcome : this.words.closed,
+          c.current()
+            ? outcomeMessage(card, this.words, c.prefs.details, outcome)
+            : this.words.closed,
         );
       } finally {
         this.processing = false;

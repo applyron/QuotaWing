@@ -3,7 +3,8 @@ import { BotApi, privateSender, type Update } from '../../telegram/api';
 import { pairingMatch, deliveryPreferences } from '../../telegram/service';
 import { Board, type Receipt } from '../../telegram/board';
 import { answer, deliver, offers, stillCurrent } from '../../telegram/actions';
-import { tr } from '../../telegram/text';
+import { tr, en } from '../../telegram/text';
+import { cardMessage, messageParts } from '../../telegram/messages';
 import { DesktopTask } from '../../codex/desktop/tasks';
 import { decisionBody, questions } from '../../codex/desktop/prompts';
 import { fingerprint } from '../../codex/desktop/recovery';
@@ -123,21 +124,31 @@ describe('Telegram pairing and routing', () => {
   });
 });
 describe('Telegram decision boundaries', () => {
-  it('keeps secrets, unsupported actions, command chains and persistent grants local', () => {
+  it('keeps the full question and choices regardless of words, punctuation and length', () => {
     for (const title of [
-      'Parola girin',
-      'Your API key',
+      'Kullanıcı girişini doğrulamak için hangi ortamı kullanalım?',
+      'API key alanının adı?',
       'Visit https://example.org',
+      'E-posta · name@example.org',
       'Şifre?',
-      'name@example.org',
-    ])
-      expect(questions([{ title, options: null }], false)).toBeUndefined();
+      'A'.repeat(250),
+    ]) {
+      const options = ['Birinci seçenek: ' + 'b'.repeat(80), 'İkinci seçenek'];
+      expect(questions([{ title, options }], false)?.[0]).toMatchObject({
+        title,
+        choices: options,
+      });
+    }
+    expect(questions([{ title: 'Serbest soru?' }], false)?.[0].free).toBe(true);
     expect(
       questions(
         [{ id: 'x', question: 'Name?', isSecret: true, isOther: true, options: null }],
         true,
-      ),
-    ).toBeUndefined();
+      )?.[0].title,
+    ).toBe('Name?');
+    expect(questions([{ title: '' }], false)).toBeUndefined();
+  });
+  it('shows full commands and only permits offered one-time decisions', () => {
     for (const cmd of [
       'date; pwd',
       'rm -rf demo',
@@ -147,7 +158,11 @@ describe('Telegram decision boundaries', () => {
     ]) {
       const { t, command } = setup();
       command(cmd);
-      expect(offers(t, 0)[0].prompt).toBeUndefined();
+      expect(offers(t, 0)[0].prompt).toMatchObject({
+        kind: 'command',
+        command: cmd,
+        decisions: ['accept', 'cancel'],
+      });
     }
     const { t, command } = setup();
     command("/usr/bin/bash -lc 'printf TEST_OK'");
@@ -157,12 +172,12 @@ describe('Telegram decision boundaries', () => {
     expect(decisionBody(p, ['decline'])).toBeUndefined();
     expect(decisionBody(p, ['acceptForSession'])).toBeUndefined();
   });
-  it('permits a limited file summary, never the diff or a root grant', () => {
-    for (const [path, root, ok] of [
-      ['demo.txt', null, true],
-      ['../demo.txt', null, false],
-      ['demo.txt', '/tmp', false],
-      ['.env', null, false],
+  it('shows file paths and roots without the diff and invalidates edited patches', () => {
+    for (const [path, root] of [
+      ['demo.txt', null],
+      ['../demo.txt', null],
+      ['demo.txt', '/tmp'],
+      ['.env', null],
     ] as const) {
       const { t, params, prompt } = setup();
       t.apply({
@@ -178,7 +193,7 @@ describe('Telegram decision boundaries', () => {
       });
       prompt('item/fileChange/requestApproval', { grantRoot: root });
       const p = offers(t, 0)[0].prompt;
-      expect(!!p).toBe(ok);
+      expect(p).toMatchObject({ kind: 'file', files: [{ path }], root: root ?? undefined });
       if (p) {
         expect(JSON.stringify(p)).not.toContain('SECRET');
         expect(decisionBody(p, ['decline'])).toEqual({ decision: 'decline' });
@@ -454,4 +469,210 @@ it('masks projects, suppresses remote decisions and status in privacy mode witho
     resume: true,
     details: true,
   });
+});
+
+describe('Telegram notification content', () => {
+  function cardFor(t: DesktopTask) {
+    return {
+      offer: offers(t, Date.now())[0],
+      nonce: 'random',
+      message: 7,
+      created: Date.now(),
+      answers: [] as string[],
+    };
+  }
+  it('displays long questions, maps numbered taps to original labels and accepts free replies', async () => {
+    const { t, params, thread, turn } = setup('thread', '/projects/team_name');
+    const title = 'Bu sürümü doğrulamak için hangi paketi kullanalım? ' + 'Ayrıntı · '.repeat(18);
+    const options = [
+      'Uygulama içinden onaylayarak sonraki sürüme geçmek istiyorum',
+      'Sürümü indirip çalışma bitince manuel kontrol etmek istiyorum',
+    ];
+    const item = { type: 'agentMessage', id: 'long', questions: [{ title, options }] };
+    t.apply({ method: 'item/completed', params: { ...params, item } });
+    const rpc = {
+      respond: vi.fn(),
+      request: vi.fn(async (m: string) => {
+        if (m === 'thread/read') return { thread };
+        if (m === 'thread/turns/list') return { data: [{ ...turn, items: [item] }] };
+        if (m === 'thread/goal/get') return { goal: null };
+        if (m === 'turn/steer') return { turnId: 't' };
+        throw Error(m);
+      }),
+    };
+    const card = cardFor(t);
+    const { text, buttons } = cardMessage(card, tr, true);
+    for (const token of [
+      'Proje · team_name',
+      'Görev #',
+      title,
+      '1. ' + options[0],
+      '2. ' + options[1],
+      tr.reply,
+      tr.deadline,
+    ])
+      expect(text).toContain(token);
+    expect(buttons?.map((b) => b.text)).toEqual(['1. seçenek', '2. seçenek']);
+    const selected = answer(
+      card,
+      {
+        update_id: 101,
+        callback_query: {
+          id: 'x',
+          message: { ...message, from: bot, message_id: 7 },
+          from: user,
+          data: buttons![1].callback_data,
+        },
+      },
+      30,
+    );
+    expect(selected).toBe(options[1]);
+    expect(await deliver(rpc, card.offer, [selected!], () => true)).toBe(true);
+    expect(rpc.request).toHaveBeenCalledWith(
+      'turn/steer',
+      expect.objectContaining({ input: [{ type: 'text', text: options[1] }] }),
+    );
+    const masked = cardMessage(card, tr, false);
+    expect(masked.buttons).toBeUndefined();
+    expect(masked.text).not.toContain(title);
+    expect(masked.text).not.toContain('team_name');
+  });
+  it('numbers multi-part questions and shows descriptions without changing the decision value', () => {
+    const { t, prompt } = setup();
+    prompt('item/tool/requestUserInput', {
+      questions: [
+        {
+          id: 'a',
+          isSecret: false,
+          isOther: false,
+          question: 'Which version?',
+          options: [{ label: 'Stable', description: 'Latest tested version' }],
+        },
+        { id: 'b', isSecret: false, isOther: true, question: 'Release notes?', options: null },
+      ],
+    });
+    const card = cardFor(t);
+    const first = cardMessage(card, en, true);
+    expect(first.text).toContain('1/2');
+    expect(first.text).toContain('Stable — Latest tested version');
+    expect(first.text).not.toContain(en.reply);
+    card.answers.push('Stable');
+    const second = cardMessage(card, en, true);
+    expect(second.text).toContain('2/2');
+    expect(second.text).toContain('Release notes?');
+    expect(second.text).toContain(en.reply);
+    expect(second.buttons).toEqual([]);
+  });
+  it('handles multiple files, moves and a grant root without sharing diffs', () => {
+    const { t, params, prompt } = setup();
+    t.apply({
+      method: 'item/started',
+      params: {
+        ...params,
+        item: {
+          type: 'fileChange',
+          id: 'i',
+          changes: [
+            {
+              path: '/project/a.ts',
+              kind: { type: 'update', move_path: '/project/b.ts' },
+              diff: 'UNSENT',
+            },
+            { path: 'old.ts', kind: { type: 'delete' }, diff: 'UNSENT' },
+          ],
+        },
+      },
+    });
+    prompt('item/fileChange/requestApproval', { grantRoot: '/project', reason: 'Rename files' });
+    const { text, buttons } = cardMessage(cardFor(t), tr, true);
+    expect(text).toContain('a.ts → b.ts');
+    expect(text).toContain('Sil · old.ts');
+    expect(text).toContain('/project');
+    expect(text).not.toContain('UNSENT');
+    expect(buttons?.map((b) => b.text)).toEqual([tr.accept, tr.decline, tr.cancel]);
+  });
+  it('renders only requested filesystem permissions and grants them for this turn', () => {
+    const { t, prompt } = setup();
+    const fileSystem = {
+      read: ['/first'],
+      write: ['/second'],
+      entries: [{ access: 'read', path: { type: 'glob_pattern', pattern: 'docs/*.md' } }],
+    };
+    prompt('item/permissions/requestApproval', {
+      permissions: { network: null, fileSystem },
+      reason: 'Read docs',
+    });
+    const card = cardFor(t);
+    const { text, buttons } = cardMessage(card, tr, true);
+    for (const token of ['Read docs', 'Okuma · /first', 'Yazma · /second', 'docs/*.md'])
+      expect(text).toContain(token);
+    expect(buttons?.map((b) => b.text)).toEqual([tr.grant, tr.decline]);
+    expect(decisionBody(card.offer.prompt!, ['accept'])).toEqual({
+      permissions: { fileSystem },
+      scope: 'turn',
+    });
+    expect(decisionBody(card.offer.prompt!, ['decline'])).toEqual({
+      permissions: {},
+      scope: 'turn',
+    });
+  });
+  it('splits long bodies without losing text or cutting a surrogate pair', () => {
+    const raw = 'a'.repeat(3999) + '🙂' + 'b'.repeat(4800);
+    const chunks = messageParts(raw);
+    expect(chunks.join('')).toBe(raw);
+    expect(chunks.every((c) => c.length <= 4000 && c.isWellFormed())).toBe(true);
+  });
+});
+
+it('reissues an expired unanswered request only after /status and rejects the original button', async () => {
+  const { t, ask } = setup();
+  ask();
+  state.active = true;
+  const rpc = { respond: vi.fn(), request: vi.fn() };
+  state.link = { rpc, index: { scope, tasks: new Map([['thread', t]]) } };
+  const api = new BotApi('unused');
+  let id = 100;
+  const send = vi.spyOn(api, 'send').mockImplementation(async () => ++id);
+  const edit = vi.spyOn(api, 'closeMessage').mockResolvedValue();
+  vi.spyOn(api, 'call').mockResolvedValue(true);
+  const b = new Board({
+    api,
+    bot: 30,
+    owner: 20,
+    prefs: { ...initialTelegram, details: true, status: true },
+    current: () => true,
+    save: vi.fn(),
+    text: () => tr,
+    receipts: [],
+  });
+  const time = vi.spyOn(Date, 'now').mockReturnValue(1000000);
+  try {
+    await b.tick();
+    expect(send.mock.calls[0][1]).toContain('Choose color?');
+    time.mockReturnValue(1300001);
+    await b.tick();
+    expect(edit.mock.calls[0][2]).toContain('/status');
+    expect(edit.mock.calls[0][2]).toContain('Choose color?');
+    expect(send).toHaveBeenCalledOnce();
+    await b.handle({ update_id: 80, message: { ...message, text: '/status', date: 1300 } });
+    expect(send.mock.calls[1][1]).toContain('Choose color?');
+    expect(send.mock.calls[1][3]![0].callback_data).not.toEqual(
+      send.mock.calls[0][3]![0].callback_data,
+    );
+    expect(send.mock.calls[2][1]).toContain(tr.status);
+    await b.handle({
+      update_id: 81,
+      callback_query: {
+        from: user,
+        id: 'cb',
+        message: { ...message, from: bot, message_id: 101 },
+        data: send.mock.calls[0][3]![0].callback_data,
+      },
+    });
+    expect(rpc.request).not.toHaveBeenCalled();
+    await b.tick();
+    expect(send).toHaveBeenCalledTimes(3);
+  } finally {
+    time.mockRestore();
+  }
 });

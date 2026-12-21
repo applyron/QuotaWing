@@ -115,7 +115,7 @@ export const trSettings = {
         quiet: 'Sessiz gönder',
         group: 'Yakın zamandaki durum bildirimlerini grupla',
         details:
-          'Telegram’dan yanıt ve onay ver. Proje adı, kısa sorular ve işlem özetleri paylaşılır.',
+          'Telegram’dan yanıt ve onay ver. Sorular, seçenekler, proje adı, komutlar, dosya yolları ve izinler eşleştirilen sohbete gönderilir.',
         status: '/status ile görevleri listele',
         resume: 'Duraklatılmış hedefleri Telegram’dan sürdür',
       },
