@@ -298,6 +298,8 @@ it('ranks eligible accounts across teams without project or account selection', 
   const a = account('a', true),
     b = account('b', false);
   const archived = new Set<string>();
+  const duplicate = { ...account('duplicate', false), accountId: a.accountId };
+  expect(nextAccount(archived, [a, duplicate], 100)).toBeNull();
   const pick = () => nextAccount(archived, [a, b], 100);
   expect(pick()?.account.id).toBe('b');
   b.snapshot!.session.planType = 'team';

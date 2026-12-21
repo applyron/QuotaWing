@@ -50,6 +50,8 @@ Linux’ta `sha256sum -c SHA256SUMS_linux_x64.txt --ignore-missing` çıktısın
 
 **Otomatik hesap geçişi** ve **kesilen görevleri aynı hesapta sürdürme** ayrı ayrı açılır. İkisi de başlangıçta kapalıdır. Otomatik geçiş beş saatlik kota %5 veya altına düşünce devreye girer. Yalnız haftalık sınır olduğu doğrulanırsa haftalık kotayı izler. Hedef hesabın doğrulanmış, arşiv dışında ve ilgili her dönemde %10’dan fazla kotaya sahip olması gerekir. Eksik veriler, bekleyen onaylar ve güvenle kesilemeyen işlemler geçişi engelleyebilir.
 
+ChatGPT kapandıktan sonra geçiş başarısız olursa QuotaWing görev kayıtlarını korur ve önceki hesabı otomatik açmaz. Ayarlar → Genel bölümünden kurtarma kaydını temizlemeden önce hesabı ve kesilen görevleri kontrol edin.
+
 > [!WARNING]
 > Geçiş çalışan bir komutu kesebilir. ChatGPT yeniden açıldığında görevler başka bir hesapta, hatta başka bir ekipte sürdürülebilir. Bağlı tüm projeler kapsama girer. Görev geçmişi farklı bir çalışma alanına aktarılabilir. Yarım kalan komutları tekrarlamadan önce hangi işlemlerin tamamlandığını kontrol edin. Kesintisiz çalışma ve görev kurtarma garantisi yoktur.
 

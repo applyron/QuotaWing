@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { DesktopAutomation } from '../../codex/desktop/automation';
 import { DesktopTask } from '../../codex/desktop/tasks';
 import type { SharedDesktop } from '../../codex/desktop/service';
@@ -10,6 +10,7 @@ const fixture = vi.hoisted(() => ({
   switch: vi.fn(),
   list: vi.fn(),
   stop: vi.fn(),
+  inspect: vi.fn(),
   active: vi.fn(),
 }));
 vi.mock('../../codex/codexAuthOperationLock', () => ({
@@ -41,7 +42,7 @@ vi.mock('../../codex/codexAdapter/pendingActivation', () => ({
   readPendingCodexActivation: async () => null,
 }));
 vi.mock('../../codex/codexAdapter/processState', () => ({
-  getExternalGlobalCodexRuntimeState: () => ({ blockers: [], inspectionFailed: false }),
+  getExternalGlobalCodexRuntimeState: fixture.inspect,
 }));
 vi.mock('../../codex/desktop/managed', () => ({
   managedInstance: () => ({
@@ -58,7 +59,22 @@ vi.mock('../../codex/desktop/publishQuota', () => ({
 }));
 vi.mock('node:timers/promises', () => ({ setTimeout: async () => {} }));
 
-it('at 5% skips a stale recommendation, switches teams and resumes both projects without text', async () => {
+const idle = { isBusy: false, blockers: [], inspectionFailed: false };
+const draining = {
+  isBusy: true,
+  inspectionFailed: false,
+  blockers: [
+    { pid: 9, ppid: 1, kind: 'global', command: 'node desktopRelay.cjs codex app-server' },
+  ],
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  fixture.data.clear();
+  fixture.inspect.mockResolvedValue(idle);
+});
+
+function scenario() {
   const now = Date.now();
   const row = (id: string, usedPercent: number) => ({
     id,
@@ -171,12 +187,13 @@ it('at 5% skips a stale recommendation, switches teams and resumes both projects
     };
   }
   let link = connection(0);
+  const reopen = vi.fn(async () => {
+    link = connection(2);
+    return 20;
+  });
   const desktop = {
     connection: () => link,
-    reopen: async () => {
-      link = connection(2);
-      return 20;
-    },
+    reopen,
     recoveryConnection: () => link,
   } as unknown as SharedDesktop;
   fixture.stop.mockImplementation((idle: () => boolean) => {
@@ -193,9 +210,18 @@ it('at 5% skips a stale recommendation, switches teams and resumes both projects
         item: { id: 'patch', type: 'fileChange', status },
       },
     });
+  function start(used = 95) {
+    rows[0].snapshot.quota.primary.usedPercent = used;
+    automation.setArchived([]);
+    automation.configure({ autoSwitch: true, recoverOnRestart: false });
+  }
+  return { desktop, signal, starts, rows, reopen, patch, start };
+}
+
+it('at 5% skips a stale recommendation, switches teams and resumes both projects without text', async () => {
+  const { desktop, signal, starts, rows, patch, start } = scenario();
   patch('inProgress');
-  automation.setArchived([]);
-  automation.configure({ autoSwitch: true, recoverOnRestart: false });
+  start(94);
   await vi.waitFor(() => expect(desktop.automationStatus?.().state).toBe('ready'));
   expect(fixture.probe).not.toHaveBeenCalled();
   rows[0].snapshot.quota.primary.usedPercent = 95;
@@ -217,4 +243,76 @@ it('at 5% skips a stale recommendation, switches teams and resumes both projects
     })),
   );
   expect(fixture.data.get('desktop.recovery')).toBeNull();
+});
+
+it('waits for a reparented relay to exit before committing one switch', async () => {
+  const { signal, starts, start, reopen } = scenario();
+  fixture.inspect
+    .mockResolvedValueOnce(idle)
+    .mockResolvedValueOnce(draining)
+    .mockResolvedValueOnce(draining);
+  fixture.switch.mockImplementation(async () => ({
+    code: fixture.inspect.mock.calls.length >= 4 ? 'completed' : 'external_process',
+  }));
+  start();
+  await vi.waitFor(() => expect(signal).toHaveBeenCalled());
+  expect(signal.mock.calls).toEqual([['done']]);
+  expect(fixture.switch).toHaveBeenCalledOnce();
+  expect(reopen).toHaveBeenCalledOnce();
+  expect(starts).toHaveLength(2);
+});
+
+it.each([
+  ['a persistent blocker', draining],
+  ['failed process inspection', { isBusy: true, inspectionFailed: true, blockers: [] }],
+] as const)('keeps checkpoints without opening the source after %s', async (_, state) => {
+  const { signal, starts, start, reopen } = scenario();
+  fixture.inspect.mockResolvedValueOnce(idle).mockResolvedValue(state);
+  start();
+  await vi.waitFor(() => expect(signal).toHaveBeenCalled());
+  expect(fixture.stop).toHaveBeenCalledOnce();
+  expect(fixture.switch).not.toHaveBeenCalled();
+  expect(reopen).not.toHaveBeenCalled();
+  expect(starts).toEqual([]);
+  expect(fixture.data.get('desktop.recovery')).toMatchObject({
+    phase: 'review',
+    tasks: [{ stage: 'saved' }, { stage: 'saved' }],
+  });
+});
+
+it('does not reopen the depleted account if the coordinator rejects the commit', async () => {
+  const { signal, starts, start, reopen, rows } = scenario();
+  fixture.switch.mockResolvedValue({ code: 'external_process' });
+  fixture.active.mockResolvedValue(rows[0]);
+  start();
+  await vi.waitFor(() => expect(signal).toHaveBeenCalled());
+  expect(signal.mock.calls).toEqual([['review']]);
+  expect(fixture.switch).toHaveBeenCalledOnce();
+  expect(reopen).not.toHaveBeenCalled();
+  expect(starts).toEqual([]);
+});
+
+it('requires the committed target identity before launching ChatGPT', async () => {
+  const { signal, starts, start, reopen, rows } = scenario();
+  fixture.active.mockResolvedValue({ ...rows[0], id: rows[2].id });
+  start();
+  await vi.waitFor(() => expect(signal).toHaveBeenCalled());
+  expect(signal.mock.calls).toEqual([['review']]);
+  expect(fixture.switch).toHaveBeenCalledOnce();
+  expect(reopen).not.toHaveBeenCalled();
+  expect(starts).toEqual([]);
+});
+
+it('does not resume on a target that has lost its quota since the probe', async () => {
+  const { signal, starts, start, reopen, rows } = scenario();
+  fixture.switch.mockImplementation(async () => {
+    rows[2].snapshot.quota.primary.usedPercent = 100;
+    return { code: 'completed' };
+  });
+  start();
+  await vi.waitFor(() => expect(signal).toHaveBeenCalled());
+  expect(starts).toEqual([]);
+  expect(reopen).toHaveBeenCalledOnce();
+  expect(fixture.switch).toHaveBeenLastCalledWith('b', 'a', expect.any(String));
+  expect(fixture.data.get('desktop.recovery')).toMatchObject({ phase: 'review' });
 });

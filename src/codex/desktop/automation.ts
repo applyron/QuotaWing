@@ -62,6 +62,20 @@ function check(ok: unknown): asserts ok {
   if (!ok) throw Error('Desktop state changed');
 }
 
+// A relay or exec-server can outlive both the desktop and its app-server.
+// Wait before submitting the transaction: even a blocked result is replayed.
+async function waitForShutdown(authorized: () => boolean = () => true) {
+  const deadline = Date.now() + 8000;
+  for (let attempt = 0; attempt <= 32 && Date.now() <= deadline; attempt++) {
+    if (attempt) await delay(250);
+    check(authorized());
+    const state = await getExternalGlobalCodexRuntimeState();
+    check(!state.inspectionFailed && authorized());
+    if (!state.isBusy && !state.blockers.length) return;
+  }
+  throw Error('Codex processes still running');
+}
+
 async function verifyQuota(link: Link, active: CodexAccountRecord) {
   let result: unknown;
   const at = Date.now();
@@ -378,7 +392,7 @@ export class DesktopAutomation {
       this.review(log);
     }
   }
-  private async open(activeId: string, previous: Link) {
+  private async open(target: CodexAccountRecord, previous: Link) {
     const pid = await this.desktop.reopen(previous.install.launcher);
     check(pid);
     for (let i = 0; i < 60; i++) {
@@ -393,11 +407,13 @@ export class DesktopAutomation {
       const active = await store.getActiveAccount();
       check(
         this.desktop.recoveryConnection(pid)?.rpc === link.rpc &&
-          active?.id === activeId &&
+          active &&
+          preferenceKey(active) === preferenceKey(target) &&
           identity(link, active) &&
           link.install.launcher === previous.install.launcher,
       );
-      check(await verifyQuota(link, active));
+      const fresh = await verifyQuota(link, active);
+      check(fresh && quotaDecision(fresh, Date.now()).eligible);
       return { active, link };
     }
     throw Error('Desktop unavailable');
@@ -431,7 +447,7 @@ export class DesktopAutomation {
       this.desktop.connection()?.index === link.index &&
       managed.manual() === log.manual &&
       identity(link, active);
-    let stopped = false;
+    let switched = false;
     try {
       this.report('switching');
       await link.index.sync();
@@ -473,7 +489,7 @@ export class DesktopAutomation {
       const idle = () => valid() && link.index.complete && !activity(link).length;
       check(idle());
       await managed.stop(idle);
-      stopped = true;
+      await waitForShutdown(authorized);
       log.phase = 'switching';
       save(log);
       check(authorized());
@@ -483,17 +499,21 @@ export class DesktopAutomation {
         log.transaction!,
       );
       check(result.code === 'completed');
+      switched = true;
+      const committed = await store.getActiveAccount();
+      check(committed && preferenceKey(committed) === preferenceKey(target));
       log.phase = 'opening';
       save(log);
       check(authorized());
-      const opened = await this.open(target.id, link);
+      const opened = await this.open(target, link);
       check(authorized());
       await this.restore(opened.link, opened.active, log, gen);
     } catch {
       this.review(log);
-      if (!stopped || (await readPendingCodexActivation())) return;
+      // Keep the checkpoints for review. Never relaunch a depleted account.
+      if (!switched || (await readPendingCodexActivation())) return;
       const current = await store.getActiveAccount();
-      if (current?.id === target.id) {
+      if (current && preferenceKey(current) === preferenceKey(target)) {
         const wrong = this.desktop.connection();
         if (wrong) {
           const idle = () =>
@@ -516,15 +536,15 @@ export class DesktopAutomation {
             unfreeze();
           }
         } else if (!(await this.desktop.safeToRollback(link.install))) return;
+        await waitForShutdown();
         const reversed = await CodexService.switchManagedAccount(
           target.id,
           active.id,
           randomUUID(),
         );
         if (reversed.code !== 'completed') return;
-      } else if (current?.id !== active.id) return;
-      await this.open(active.id, link);
-      this.report('rollback', true);
+        this.report('rollback', true);
+      }
     } finally {
       release();
     }

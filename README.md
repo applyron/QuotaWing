@@ -50,6 +50,8 @@ The **orange area of the tray icon** tracks the remaining five-hour quota, or th
 
 **Automatic switching** and **same-account recovery** are separate and off by default. When enabled, switching watches for 5% or less remaining in the five-hour window, or the weekly window on confirmed weekly-only plans. It needs fresh data and a verified, non-archived candidate with more than 10% left in each applicable window. Unknown quotas, pending approvals and unsafe states can prevent a switch.
 
+If ChatGPT closes and the switch fails, QuotaWing keeps the task checkpoints and does not reopen the previous account. Check the account and interrupted tasks before clearing the recovery record in Settings → General.
+
 > [!WARNING]
 > Switching can interrupt a running command, reopen ChatGPT and try to resume work on a different account, including another team. All connected projects are in scope. Task history may cross workspace boundaries. Check unfinished commands for side effects before retrying. Recovery and uninterrupted execution are not guaranteed.
 

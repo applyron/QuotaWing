@@ -171,7 +171,7 @@ export const enSettings = {
         switching: 'Saving tasks and switching accounts.',
         recovering: 'ChatGPT reopened. Checking tasks.',
         done: 'Tasks checked. View progress in ChatGPT.',
-        rollback: 'Switch failed. The previous account was reopened.',
+        rollback: 'Switch failed. The previous account was restored without reopening ChatGPT.',
         review: 'Could not finish. Check the account and tasks before continuing.',
         blocked: 'Automatic switching stopped. Check accounts and other Codex sessions.',
       },

@@ -9,8 +9,10 @@ export function nextAccount(
   rows: CodexAccountRecord[],
   now: number,
 ) {
+  // The quota endpoint identifies the workspace by accountId, not the local row ID.
+  const current = rows.find((a) => a.isActive)?.accountId;
   return recommendSwitch(
-    rows.filter((a) => !archived.has(preferenceKey(a))),
+    rows.filter((a) => a.accountId !== current && !archived.has(preferenceKey(a))),
     now,
   );
 }

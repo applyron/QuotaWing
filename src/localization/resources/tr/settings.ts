@@ -173,7 +173,7 @@ export const trSettings = {
         switching: 'Görevler kaydediliyor ve hesap değiştiriliyor.',
         recovering: 'ChatGPT yeniden açıldı. Görevler kontrol ediliyor.',
         done: 'Görevler kontrol edildi. İlerlemeyi ChatGPT’de görebilirsiniz.',
-        rollback: 'Geçiş tamamlanamadı. Önceki hesap yeniden açıldı.',
+        rollback: 'Geçiş tamamlanamadı. Önceki hesap geri yüklendi. ChatGPT otomatik açılmadı.',
         review: 'İşlem tamamlanamadı. Devam etmeden önce hesabı ve görevleri kontrol edin.',
         blocked: 'Otomatik geçiş durdu. Hesapları ve diğer Codex oturumlarını kontrol edin.',
       },
