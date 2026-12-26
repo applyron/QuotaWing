@@ -68,6 +68,8 @@ class Telegram {
   private initialized = false;
   private timer?: NodeJS.Timeout;
   private expiry?: NodeJS.Timeout;
+  private reconnect?: NodeJS.Timeout;
+  private retrySeconds = 2;
   private closing = false;
   private read() {
     if (this.initialized) return;
@@ -85,6 +87,7 @@ class Telegram {
   }
   private cancel() {
     clearTimeout(this.timer);
+    clearTimeout(this.reconnect);
     clearTimeout(this.expiry);
     this.api?.stop();
     this.api = undefined;
@@ -140,6 +143,9 @@ class Telegram {
       receipts: d.receipts,
       save: () => {
         if (this.data === d) this.save();
+      },
+      failed: () => {
+        if (this.board === board) this.state = 'network';
       },
       text: words,
     });
@@ -247,6 +253,7 @@ class Telegram {
     if (bot.id !== this.data.botId) throw new TelegramFault('invalid');
     this.data.enabled = !!this.data.owner;
     this.save();
+    this.retrySeconds = 2;
     if (!this.closing) await this.activate(api);
   }
   async start() {
@@ -321,6 +328,23 @@ class Telegram {
       if (this.state !== 'storage')
         this.state =
           e instanceof TelegramFault ? (e.kind === 'rejected' ? 'network' : e.kind) : 'vault';
+      if (
+        action.type === 'connect' &&
+        this.data.enabled &&
+        !this.api &&
+        !this.closing &&
+        this.state === 'network'
+      ) {
+        clearTimeout(this.reconnect);
+        this.reconnect = setTimeout(
+          () => {
+            if (this.data.enabled && !this.closing && !this.api)
+              void this.control({ type: 'connect' });
+          },
+          1000 * Math.max(this.retrySeconds, e instanceof TelegramFault ? e.retry : 0),
+        );
+        this.retrySeconds = Math.min(60, this.retrySeconds * 2);
+      }
     } finally {
       this.busy = false;
     }

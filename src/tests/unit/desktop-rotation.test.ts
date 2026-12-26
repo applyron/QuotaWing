@@ -118,11 +118,12 @@ function scenario() {
   fixture.switch.mockResolvedValue({ code: 'completed' });
   fixture.active.mockResolvedValue({ ...rows[2], isActive: true });
   const scope = { account: 'user', workspace: 'a', instance: '10/11/12' };
+  const unanswered = new Set<string>();
   const history = (id: string) =>
     id === 'one'
       ? [
           { type: 'agentMessage', id: 'question', questions: [{}] },
-          { type: 'userMessage', id: 'answer' },
+          ...(unanswered.has(id) ? [] : [{ type: 'userMessage', id: 'answer' }]),
           { type: 'webSearch', id: 'search' },
         ]
       : [
@@ -282,6 +283,7 @@ function scenario() {
     renew,
     tasks,
     lateCommands,
+    unanswered,
   };
 }
 
@@ -458,9 +460,6 @@ it('does not interrupt approval requests or close the desktop on a failed quota 
   tasks.get('one')!.status = { type: 'active', activeFlags: ['waitingOnApproval'] };
   fixture.probe.mockReset().mockRejectedValue(Error('offline'));
   start();
-  await vi.waitFor(() => expect(desktop.automationStatus?.().state).toBe('waiting'));
-  tasks.get('one')!.status = { type: 'active' };
-  desktop.onActivity?.();
   await vi.waitFor(() => expect(desktop.automationStatus?.().state).toBe('blocked'));
   expect(fixture.stop).not.toHaveBeenCalled();
   expect(fixture.switch).not.toHaveBeenCalled();
@@ -774,18 +773,105 @@ it('does not pick up old quota errors merely because a conversation is loaded', 
   expect(task.quotaFailure).toBe(false);
 });
 
-it('waits for outstanding approvals on a premium denial before capturing any tasks', async () => {
-  const { tasks, desktop, start, signal } = scenario();
-  tasks.get('two')!.status = { type: 'active', activeFlags: ['waitingOnApproval'] };
-  failQuota(tasks.get('one')!);
-  start(35);
-  await vi.waitFor(() => expect(desktop.automationStatus?.().state).toBe('waiting'));
-  expect(fixture.stop).not.toHaveBeenCalled();
+it.each(['waitingOnApproval', 'waitingOnUserInput'] as const)(
+  'pauses %s without making a decision and recovers the other denied project',
+  async (flag) => {
+    const { tasks, desktop, start, signal, starts, automation } = scenario();
+    tasks.get('two')!.status = { type: 'active', activeFlags: [flag] };
+    failQuota(tasks.get('one')!);
+    start(35);
+    await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+    expect(fixture.interruptReply).toHaveBeenCalledOnce();
+    expect(fixture.switch).toHaveBeenCalledOnce();
+    expect(starts.map((t) => t.threadId)).toEqual(['one']);
+    expect(desktop.automationStatus?.().needsReview).toBe(true);
+    expect(automation.decisionNotices()).toEqual([
+      {
+        key: expect.any(String),
+        label: 'two',
+        decision: flag === 'waitingOnApproval' ? 'approval' : 'question',
+      },
+    ]);
+    expect(fixture.data.get('desktop.recovery')).toBeNull();
+  },
+);
+
+it('does not loop on a past question when both turns have hit the usage limit', async () => {
+  const { tasks, start, signal, starts, unanswered, automation } = scenario();
+  unanswered.add('one');
+  for (const task of tasks.values()) {
+    failQuota(task);
+    expect(task.waiting).toBe(false);
+  }
+  start(100);
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
   expect(fixture.interruptReply).not.toHaveBeenCalled();
-  tasks.get('two')!.status = { type: 'active' };
+  expect(fixture.switch).toHaveBeenCalledOnce();
+  expect(starts.map((t) => t.threadId)).toEqual(['two']);
+  expect(automation.decisionNotices()).toMatchObject([{ decision: 'question' }]);
+  expect(fixture.data.get('desktop.recovery')).toBeNull();
+});
+
+it('keeps an idle question out of the restart journal and quota parking', async () => {
+  const { tasks, start, signal, starts, rows, automation, renew } = scenario();
+  const first = tasks.get('one')!;
+  first.status = { type: 'idle' };
+  first.operation = 'completed';
+  first.questionId = 'pending';
+  rows[1].snapshot.quota.primary.usedPercent = rows[2].snapshot.quota.primary.usedPercent = 100;
+  start(100);
+  automation.configure({ autoSwitch: true, recoverOnRestart: true });
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('waitingQuota'));
+  expect(fixture.data.get('desktop.recovery')).toMatchObject({ tasks: [{ thread: 'two' }] });
+  expect(automation.decisionNotices()).toMatchObject([{ decision: 'question' }]);
+  renew(2);
+  automation.setRotationExclusions([]);
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+  expect(starts.map((t) => t.threadId)).toEqual(['two']);
+  expect(fixture.interruptReply).toHaveBeenCalledOnce();
+});
+
+it('separates a question that arrives while the first project is stopping', async () => {
+  const { tasks, start, signal, starts } = scenario();
+  fixture.interruptReply.mockImplementationOnce(() => {
+    tasks.get('two')!.questionId = 'late';
+  });
+  start();
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+  expect(starts.map((t) => t.threadId)).toEqual(['one']);
+  expect(fixture.data.get('desktop.taskReview')).toMatchObject([
+    { thread: 'two', decision: 'question' },
+  ]);
+});
+
+it('only cancels a pending file operation with an exact ticket and checks the interrupt', async () => {
+  const { tasks, start, signal, starts, patch, desktop } = scenario();
+  patch('inProgress');
+  const t = tasks.get('two')!;
+  const request = (id: number, itemId: string) =>
+    t.apply({
+      method: 'item/fileChange/requestApproval',
+      id,
+      params: { threadId: 'two', turnId: 'turn-two', itemId },
+    });
+  request(1, 'other');
+  start();
+  await vi.waitFor(() => expect(desktop.automationStatus?.().state).toBe('unsafe'));
+  expect(fixture.stop).not.toHaveBeenCalled();
+  request(2, 'patch');
   desktop.onActivity?.();
   await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
-  expect(fixture.interruptReply).toHaveBeenCalledOnce();
+  expect(starts.map((t) => t.threadId)).toEqual(['one']);
+});
+
+it('does not switch on an unconfirmed interruption even with a pending decision', async () => {
+  const { tasks, start, signal } = scenario();
+  tasks.get('one')!.questionId = 'question';
+  fixture.confirmation.mockRejectedValue(Error('unavailable'));
+  start();
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('review'));
+  expect(fixture.switch).not.toHaveBeenCalled();
+  expect(fixture.stop).not.toHaveBeenCalled();
 });
 
 it('allows a renewed workspace only after a fresh probe following the denied period', async () => {

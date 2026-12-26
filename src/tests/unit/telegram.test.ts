@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { BotApi, privateSender, type Update } from '../../telegram/api';
-import { pairingMatch, deliveryPreferences } from '../../telegram/service';
+import { BotApi, TelegramFault, privateSender, type Update } from '../../telegram/api';
+import { pairingMatch, deliveryPreferences, telegram } from '../../telegram/service';
 import { Board, type Receipt } from '../../telegram/board';
 import { answer, deliver, offers, stillCurrent } from '../../telegram/actions';
 import { tr, en } from '../../telegram/text';
@@ -17,8 +17,18 @@ import { decisionBody, questions } from '../../codex/desktop/prompts';
 import { fingerprint } from '../../codex/desktop/recovery';
 import { initialTelegram } from '../../types/telegram';
 
-const state = vi.hoisted(() => ({ link: undefined as unknown, active: true, account: 'a' }));
-vi.mock('../../codex/desktop/service', () => ({ sharedDesktop: { connection: () => state.link } }));
+const state = vi.hoisted(() => ({
+  notices: [] as { key: string; decision: string }[],
+  link: undefined as unknown,
+  active: true,
+  account: 'a',
+}));
+vi.mock('../../codex/desktop/service', () => ({
+  sharedDesktop: {
+    connection: () => state.link,
+    automation: { decisionNotices: () => state.notices },
+  },
+}));
 vi.mock('../../codex/desktop/managed', () => ({
   managedInstance: () => ({ identity: () => state.active }),
 }));
@@ -29,7 +39,23 @@ vi.mock('../../codex/codexAdapter/pendingActivation', () => ({
 vi.mock('../../codex/codexAccountStore', () => ({
   CodexAccountStore: { getActiveAccount: async () => ({ id: state.account, accountId: 'w' }) },
 }));
-vi.mock('../../codex/codexAdapter/localSettings', () => ({}));
+vi.mock('../../codex/codexAdapter/localSettings', () => ({
+  getLocalCodexSetting: () => ({
+    bot: 'test',
+    botId: 30,
+    owner: 20,
+    enabled: true,
+    offset: 0,
+    receipts: [],
+    prefs: initialTelegram,
+  }),
+  setLocalCodexSetting: vi.fn(),
+}));
+vi.mock('../../utils/keyringStore', () => ({
+  loadKeyringStore: async () => ({
+    getPassword: async () => JSON.stringify({ token: '12345:' + 'X'.repeat(36), owner: 20 }),
+  }),
+}));
 vi.mock('../../ipc/config/manager', () => ({ ConfigManager: { getCachedConfig: () => null } }));
 
 const user = { id: 20, is_bot: false },
@@ -337,6 +363,152 @@ describe('Telegram asynchronous questions', () => {
     expect(stillCurrent(o, o.expires)).toBe(false);
   });
 });
+describe('Telegram delivery', () => {
+  function delivery(...tasks: DesktopTask[]) {
+    state.active = true;
+    state.link = { rpc: {}, index: { scope, tasks: new Map(tasks.map((t) => [t.threadId, t])) } };
+    const api = new BotApi('unused');
+    const send = vi.spyOn(api, 'send').mockResolvedValue(15);
+    const ctx = {
+      api,
+      bot: 30,
+      owner: 20,
+      prefs: { ...initialTelegram, details: true },
+      current: () => true,
+      save: vi.fn(),
+      text: () => tr,
+      receipts: [] as Receipt[],
+      failed: vi.fn(),
+    };
+    return { board: new Board(ctx), ctx, send };
+  }
+  it('reconnects a paired bot after transient startup failure and stops on disconnect', async () => {
+    vi.useFakeTimers();
+    const validate = vi
+      .spyOn(BotApi.prototype, 'validate')
+      .mockRejectedValueOnce(new TelegramFault('network', 4))
+      .mockResolvedValue({ username: 'test', id: 30, is_bot: true });
+    const poll = vi.spyOn(BotApi.prototype, 'poll').mockReturnValue(new Promise(() => {}));
+    try {
+      await telegram.start();
+      expect(await telegram.control({ type: 'read' })).toMatchObject({
+        state: 'network',
+        enabled: false,
+      });
+      await vi.advanceTimersByTimeAsync(3999);
+      expect(validate).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await telegram.control({ type: 'read' })).toMatchObject({
+        state: 'connected',
+        enabled: true,
+      });
+      expect(poll).toHaveBeenCalledOnce();
+      await telegram.control({ type: 'disconnect' });
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(validate).toHaveBeenCalledTimes(2);
+    } finally {
+      telegram.stop();
+      poll.mockRestore();
+      validate.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+  it('retries the unanswered free-text question after a network failure without blocking another project', async () => {
+    const first = setup(),
+      second = setup('other', '/other');
+    first.t.apply({
+      method: 'item/completed',
+      params: {
+        ...first.params,
+        item: {
+          ...first.question,
+          questions: [{ title: 'Q'.repeat(223), options: [] }],
+        },
+      },
+    });
+    second.command();
+    const { board, ctx, send } = delivery(first.t, second.t);
+    const time = vi.spyOn(Date, 'now').mockReturnValue(1000000);
+    try {
+      send.mockRejectedValueOnce(new TelegramFault('network', 5)).mockResolvedValueOnce(12);
+      await board.tick();
+      expect(ctx.failed).toHaveBeenCalledOnce();
+      expect(ctx.receipts).toMatchObject([{ message: 12 }]);
+      expect(send.mock.calls[0][1].forceReply).toBe(true);
+      time.mockReturnValue(1004999);
+      await board.tick();
+      expect(send).toHaveBeenCalledTimes(2);
+      time.mockReturnValue(1005000);
+      await Promise.all([board.tick(), board.tick()]);
+      expect(send).toHaveBeenCalledTimes(3);
+      expect(send.mock.calls[2][1].text).toContain('Q'.repeat(223));
+      expect(ctx.receipts).toMatchObject([{ message: 12 }, { message: 15 }]);
+      await new Board(ctx).tick();
+      expect(send).toHaveBeenCalledTimes(3);
+    } finally {
+      time.mockRestore();
+    }
+  });
+  it('does not persist a failed reservation or resurrect the reply after the turn ends', async () => {
+    const { t, ask } = setup();
+    ask();
+    const { board, ctx, send } = delivery(t);
+    send.mockRejectedValueOnce(new TelegramFault('network'));
+    await board.tick();
+    expect(ctx.receipts).toEqual([]);
+    expect(ctx.save).not.toHaveBeenCalled();
+    await new Board(ctx).tick();
+    expect(ctx.receipts).toMatchObject([{ message: 15 }]);
+    t.invalidate();
+    await new Board(ctx).tick();
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+  it('falls back to a plain local notice if Telegram rejects the card', async () => {
+    const { t, command } = setup();
+    command();
+    const { board, send } = delivery(t);
+    send.mockRejectedValueOnce(new TelegramFault('rejected'));
+    await board.tick();
+    await board.tick();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1][1]).toEqual({ text: tr.approval + '\n' + tr.local, entities: [] });
+  });
+  it('reports flags without tickets and upgrades to real controls only with a ticket', async () => {
+    const { t, command } = setup();
+    t.status = { type: 'active', activeFlags: ['waitingOnApproval', 'waitingOnUserInput'] };
+    const { board, send } = delivery(t);
+    await board.tick();
+    await board.tick();
+    expect(send).toHaveBeenCalledTimes(2);
+    for (const [, content] of send.mock.calls) {
+      expect(content.text).toContain(tr.local);
+      expect(keyboard(content)).toBeUndefined();
+    }
+    command();
+    await board.tick();
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(send.mock.calls[2][1].buttons).toBeDefined();
+  });
+  it('sends a single non-actionable review notice even if the desktop closed between scans', async () => {
+    const { board, send, ctx } = delivery();
+    state.link = undefined;
+    ctx.prefs.events = ['question'];
+    state.notices = [
+      { key: 'opaque', decision: 'question' },
+      { key: 'other', decision: 'approval' },
+    ];
+    try {
+      await board.tick();
+      await new Board(ctx).tick();
+      expect(send).toHaveBeenCalledOnce();
+      expect(send.mock.calls[0][1].text).toContain(tr.held);
+      expect(send.mock.calls[0][1].buttons).toBeUndefined();
+    } finally {
+      state.notices = [];
+    }
+  });
+});
+
 describe('Telegram concurrency', () => {
   it('isolates two projects, rejects other users, stale and duplicate taps and cleans up after desktop answers', async () => {
     state.account = 'a';

@@ -6,7 +6,7 @@ import type { AutomationStatus } from '../../types/desktop';
 import { getQuitIntent } from '../../utils/quitIntent';
 import { logger } from '../../utils/logger';
 import { latestSwitchCompletedAfter } from '../codexStore/switchTransactionRepository';
-import { threadSchema } from './tasks';
+import { threadSchema, type DesktopTask } from './tasks';
 import { preferenceKey } from '../accountPreferences';
 import { CodexAccountStore as store } from '../codexAccountStore';
 import { getCodexRecordIdentityKey } from '../codexIdentity';
@@ -59,7 +59,7 @@ type Journal = z.infer<typeof journal>;
 type Link = NonNullable<ReturnType<SharedDesktop['connection']>>;
 type State = AutomationStatus['state'];
 // These identifiers can show a reminder, never initiate a task or an account switch.
-const reminder = checkpointSchema.pick({ thread: true, project: true, turn: true });
+const reminder = checkpointSchema.pick({ thread: true, project: true, turn: true, decision: true });
 // A healthy ordinary quota can coexist with a denied premium bucket. Keep
 // that workspace out of the pool until a new period can be probed, including
 // while parked and after restarting the manager. Never persist account IDs.
@@ -96,7 +96,7 @@ const lock = (action: () => Promise<void>) =>
 const owner = (link: Link) => managedInstance(link.index.scope, link.install);
 const activity = (link: Link) =>
   [...link.index.tasks.values()].filter(
-    (t) => t.operation === 'inProgress' || t.status.type === 'active' || t.waiting,
+    (t) => t.operation === 'inProgress' || t.status.type === 'active',
   );
 const identity = (link: Link, active: CodexAccountRecord) =>
   matchesDesktopAccount(link.index.scope, active) && owner(link).identity();
@@ -194,6 +194,7 @@ export class DesktopAutomation {
     if (this.running) return;
     if (read()?.phase === 'review') save(null);
     setLocalCodexSetting(reminderKey, [], strict);
+    this.labels.clear();
     this.configure(this.options);
   }
   private schedule() {
@@ -232,6 +233,52 @@ export class DesktopAutomation {
   }
   private reminders() {
     return reminder.array().parse(getLocalCodexSetting(reminderKey, [], strict) ?? []);
+  }
+  // Retain the project label in memory only. A restart leaves a generic
+  // reminder, even while the managed desktop is closed for quota renewal.
+  private labels = new Map<string, string>();
+  decisionNotices() {
+    return this.reminders().flatMap((mark) =>
+      mark.decision
+        ? [
+            {
+              key: fingerprint('decision', mark.thread, mark.project, mark.turn),
+              decision: mark.decision,
+              label: this.labels.get(mark.project),
+            },
+          ]
+        : [],
+    );
+  }
+  private remind(marks: z.infer<typeof reminder>[]) {
+    if (!marks.length) return;
+    const notices = this.reminders();
+    for (const mark of marks) {
+      const task = this.desktop.connection()?.index.tasks.get(mark.thread);
+      if (task && mark.decision && fingerprint(task.cwd) === mark.project)
+        this.labels.set(mark.project, task.summary().project);
+      const old = notices.find((t) => t.thread === mark.thread && t.turn === mark.turn);
+      if (!old) notices.push(reminder.parse(mark));
+      else old.decision ??= mark.decision;
+    }
+    setLocalCodexSetting(reminderKey, notices, strict);
+    this.status.needsReview = true;
+  }
+  private rememberIdleQuestions(link: Link) {
+    this.remind(
+      [...link.index.tasks.values()].flatMap((t) =>
+        t.status.type === 'idle' && t.operation === 'completed' && t.decision && t.turnId
+          ? [
+              {
+                thread: t.threadId,
+                project: fingerprint(t.cwd),
+                turn: t.turnId,
+                decision: t.decision,
+              },
+            ]
+          : [],
+      ),
+    );
   }
   private async reconcileReminders(link: Link, notices: z.infer<typeof reminder>[], gen: number) {
     const pending = [];
@@ -285,6 +332,8 @@ export class DesktopAutomation {
       this.desktop.connection()?.index === link.index
     ) {
       setLocalCodexSetting(reminderKey, pending, strict);
+      for (const project of this.labels.keys())
+        if (!pending.some((t) => t.project === project)) this.labels.delete(project);
       this.status.needsReview = pending.length > 0;
     }
   }
@@ -308,15 +357,8 @@ export class DesktopAutomation {
           (fingerprint(preferenceKey(active)) === log.target ||
             latestSwitchCompletedAfter(active.id, log.at))
         ) {
-          const previous = this.reminders();
-          for (const task of log.tasks) {
-            if (task.stage === 'natural') continue;
-            const mark = reminder.parse(task);
-            if (!previous.some((t) => t.thread === mark.thread && t.turn === mark.turn))
-              previous.push(mark);
-          }
           // Save first so a restart cannot lose the notice. Never replay old requests.
-          setLocalCodexSetting(reminderKey, previous, strict);
+          this.remind(log.tasks.filter((t) => t.stage !== 'natural'));
           save(null);
           this.nextReviewRead = 0;
           this.configure(opts);
@@ -357,12 +399,10 @@ export class DesktopAutomation {
         : null;
     this.status.target = candidate?.account.id;
     this.status.reason = candidate?.reason;
-    const safe = (record: Journal) =>
-      record.tasks.every((t) => t.safe && !t.waiting && t.stage === 'saved');
     if (opts.recoverOnRestart && log && log.instance !== instance) {
       if (
         log.source !== user ||
-        !safe(log) ||
+        log.tasks.some((t) => t.stage !== 'saved') ||
         Date.now() - log.at > 900000 ||
         managedInstance({ ...link.index.scope, instance: log.instance }, link.install).manual() !==
           log.manual
@@ -370,6 +410,9 @@ export class DesktopAutomation {
         return this.review(log);
       return lock(async () => {
         check(current() && identity(link, active) && !(await readPendingCodexActivation()));
+        // Earlier versions could include pending decisions in watch records.
+        this.remind(log.tasks.filter((t) => t.waiting || !t.safe));
+        log.tasks = log.tasks.filter((t) => !t.waiting && t.safe);
         await this.restore(link, active, log, gen);
       });
     }
@@ -388,29 +431,31 @@ export class DesktopAutomation {
         t.lastStep,
       ]),
     );
-    let snapshot = opts.recoverOnRestart ? log : null;
+
     if (
       opts.recoverOnRestart &&
       (this.observed !== signature || !log || Date.now() - log.at > 60000)
     ) {
-      if (!tasks.length || tasks.some((t) => t.operation !== 'inProgress')) {
+      const watched = tasks.filter((t) => !t.waiting && t.operation === 'inProgress');
+      if (!watched.length) {
         if (log) save(null);
-        snapshot = null;
       } else {
-        const marks = await Promise.all(tasks.map((t) => captureTask(link.rpc, t)));
+        const marks = (await Promise.all(watched.map((t) => captureTask(link.rpc, t)))).filter(
+          (t) => !t.waiting,
+        );
         if (!current()) return;
-        snapshot = { source: user, instance, at: Date.now(), phase: 'watch', tasks: marks, manual };
-        save(snapshot);
+        save({ source: user, instance, at: Date.now(), phase: 'watch', tasks: marks, manual });
       }
       this.observed = signature;
     }
     const interruptionBlock = () => {
-      if (tasks.some((t) => t.waiting) || snapshot?.tasks.some((t) => t.waiting)) return 'waiting';
       if (
         tasks.some(
-          (t) => t.unsafe || t.operation !== 'inProgress' || (t.goal && t.goal !== 'active'),
-        ) ||
-        (snapshot && !safe(snapshot))
+          (t) =>
+            !t.canPause ||
+            t.operation !== 'inProgress' ||
+            (!t.waiting && t.goal && t.goal !== 'active'),
+        )
       )
         return 'unsafe';
       return null;
@@ -617,7 +662,10 @@ export class DesktopAutomation {
       for (const task of log.tasks) {
         check(valid() && !(await readPendingCodexActivation()));
         const state = await recoverTask(link.rpc, task, valid, () => save(log));
-        if (state === 'review') needsReview = true;
+        if (state === 'review') {
+          if (task.waiting && valid()) this.remind([task]);
+          else needsReview = true;
+        }
       }
       if (needsReview) return this.review(log);
       save(null);
@@ -686,8 +734,8 @@ export class DesktopAutomation {
       await link.index.sync();
       check(link.index.complete && valid());
       const tasks = activity(link);
-      if (tasks.some((t) => t.waiting)) return this.report('waiting');
-      if (tasks.some((t) => t.unsafe || t.operation !== 'inProgress')) return this.report('unsafe');
+      if (tasks.some((t) => !t.canPause || t.operation !== 'inProgress'))
+        return this.report('unsafe');
       const failures = [...link.index.tasks.values()].filter(
         (t) => t.quotaFailure && t.operation === 'failed',
       );
@@ -698,20 +746,14 @@ export class DesktopAutomation {
       );
       log.tasks = await Promise.all([...tasks, ...failures].map((t) => captureTask(link.rpc, t)));
       check(valid());
-      if (log.tasks.some((t) => t.waiting)) return this.report('waiting');
       if (log.tasks.some((t) => !t.safe && !t.quotaFailure)) return this.report('unsafe');
-      // A terminal but unresumable failure must not prevent recovery of other projects.
-      const unsafe = log.tasks.filter((t) => !t.safe);
-      if (unsafe.length) {
-        const notices = this.reminders();
-        for (const task of unsafe) {
-          if (!notices.some((t) => t.thread === task.thread && t.turn === task.turn))
-            notices.push(reminder.parse(task));
-        }
-        setLocalCodexSetting(reminderKey, notices, strict);
-        this.status.needsReview = true;
-        log.tasks = log.tasks.filter((t) => t.safe);
-      }
+      // Interrupt a live decision only to pause its turn. It must never receive
+      // a decision, a goal activation or an automatic continuation.
+      const noteDecision = (task: Journal['tasks'][number], live: DesktopTask) => {
+        if (!live.decision) return;
+        task.waiting = true;
+        task.decision = live.decision;
+      };
       save(log);
       stage = 'task interruption';
       for (const task of log.tasks) {
@@ -724,13 +766,12 @@ export class DesktopAutomation {
           check(
             valid() &&
               failed.quotaFailure &&
-              failed.safe &&
-              !failed.waiting &&
               failed.turn === task.turn &&
               failed.project === task.project &&
               failed.goal === task.goal,
           );
-          Object.assign(task, failed);
+          const decision = task.decision ?? failed.decision;
+          Object.assign(task, failed, { decision, waiting: !!decision });
         };
         if (t?.quotaFailure) {
           await captureFailure();
@@ -740,12 +781,13 @@ export class DesktopAutomation {
         check(
           valid() &&
             t &&
-            !t.waiting &&
-            !t.unsafe &&
+            t.canPause &&
+            fingerprint(t.cwd) === task.project &&
             t.turnId === task.turn &&
             t.operation === 'inProgress',
         );
-        check(syncInterruptedCommands(task, t));
+        noteDecision(task, t);
+        check(task.waiting || syncInterruptedCommands(task, t));
         save(log);
         // A lost reply does not tell us whether the turn stopped. Never send a
         // second interrupt. Retry only the authoritative, read-only confirmation.
@@ -754,12 +796,9 @@ export class DesktopAutomation {
           .catch(() => logger.warn('Codex interrupt reply unavailable; verifying turn history'));
         let confirmed = false;
         const deadline = Date.now() + 15000;
-        for (
-          let attempt = 0;
-          attempt < 30 && Date.now() < deadline && valid() && !t.waiting;
-          attempt++
-        ) {
+        for (let attempt = 0; attempt < 30 && Date.now() < deadline && valid(); attempt++) {
           await delay(500);
+          noteDecision(task, t);
           if (t.quotaFailure) {
             await captureFailure();
             confirmed = true;
@@ -770,7 +809,12 @@ export class DesktopAutomation {
             break;
           }
         }
-        check(confirmed && valid() && syncInterruptedCommands(task, t));
+        check(
+          confirmed &&
+            valid() &&
+            t.turnId === task.turn &&
+            (task.waiting || task.quotaFailure || syncInterruptedCommands(task, t)),
+        );
         save(log);
       }
       await link.index.sync();
@@ -779,16 +823,16 @@ export class DesktopAutomation {
       // Status events can trail the confirmed turn history.
       for (let i = 0; i < 10 && valid() && !idle(); i++) await delay(200);
       check(idle());
+      const denied = log.tasks.some((t) => t.quotaFailure);
+      this.rememberIdleQuestions(link);
+      this.remind(log.tasks.filter((t) => t.waiting || !t.safe));
+      log.tasks = log.tasks.filter((t) => !t.waiting && t.safe);
       for (const task of log.tasks) {
         const live = link.index.tasks.get(task.thread);
         if (live) check(syncInterruptedCommands(task, live));
       }
       save(log);
-      if (
-        this.desktop.connection()?.sample?.quota.workspaceLimitReached ||
-        failures.length ||
-        log.tasks.some((t) => t.quotaFailure)
-      )
+      if (this.desktop.connection()?.sample?.quota.workspaceLimitReached || denied)
         rememberDenial(active, fresh);
       stage = 'desktop shutdown';
       await managed.stop(idle);

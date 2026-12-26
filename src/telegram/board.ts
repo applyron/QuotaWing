@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { logger } from '../utils/logger';
 import {
   cardMessage,
   taskLabel,
@@ -37,6 +38,7 @@ type Context = {
   receipts: Receipt[];
   save: () => void;
   text: () => TelegramText;
+  failed?: () => void;
 };
 type DisplayedCard = Card & { interactive: boolean; replyOnly: boolean };
 export class Board {
@@ -48,6 +50,8 @@ export class Board {
   private processing = false;
   private backlog: Message[] = [];
   private nextFlush = 0;
+  private sending = new Set<string>();
+  private retries = new Map<string, { after: number; delay: number }>();
   constructor(private ctx: Context) {}
   private get words() {
     return this.ctx.text();
@@ -120,35 +124,105 @@ export class Board {
       message: 0,
     };
     const content = cardMessage(card, w, c.prefs.details);
-    const interactive = !!(content.buttons?.length || content.forceReply);
-    const replyOnly = !!content.forceReply && !content.buttons?.length;
-    card.message = await this.send(content);
+    let interactive = !!(content.buttons?.length || content.forceReply);
+    let replyOnly = !!content.forceReply && !content.buttons?.length;
+    try {
+      card.message = await this.send(content);
+    } catch (error) {
+      if (
+        !(error instanceof TelegramFault) ||
+        error.kind !== 'rejected' ||
+        !c.current() ||
+        !stillCurrent(o, Date.now())
+      )
+        throw error;
+      // A formatting error must not hide the request. No remote control is
+      // valid without the complete original context.
+      logger.warn('Telegram rejected a card, sending a plain notice');
+      const title = o.goal
+        ? w.paused
+        : o.ticket && o.ticket.kind !== 'input'
+          ? w.approval
+          : w.question;
+      card.message = await this.send({ text: title + '\n' + w.local, entities: [] });
+      interactive = replyOnly = false;
+    }
     if (!c.current() || !pending(o, Date.now()) || (interactive && Date.now() >= o.expires)) {
       await this.retire(card.message, notification('closed', w), replyOnly);
       return;
     }
-    const receipt = c.receipts.find((r) => r.key === o.key);
-    if (!receipt) throw Error('No receipt');
-    receipt.message = card.message;
-    // Subsequent questions share the original five-minute deadline.
-    if (!answers.length) receipt.at = o.expires - 300000;
-    c.save();
+    if (!answers.length) this.reserve(o.key, card.message, o.expires - 300000);
+    else {
+      // Subsequent questions share the original five-minute deadline.
+      const receipt = c.receipts.find((r) => r.key === o.key);
+      if (!receipt) throw Error('No receipt');
+      receipt.message = card.message;
+      c.save();
+    }
     this.cards.set(card.message, { ...card, interactive, replyOnly });
   }
+  // Deduplicate concurrent scans in memory. A persistent receipt requires a
+  // Telegram message ID. Failed sends stay retryable, including across restart.
+  private async once(key: string, send: () => Promise<void>) {
+    const retry = this.retries.get(key);
+    if (
+      this.sending.has(key) ||
+      (this.ctx.receipts.length >= 2048 && this.ctx.receipts.every((r) => r.message)) ||
+      this.ctx.receipts.some((r) => r.key === key) ||
+      (retry && Date.now() < retry.after)
+    )
+      return;
+    this.sending.add(key);
+    try {
+      await send();
+      this.retries.delete(key);
+      if (this.ctx.receipts.some((r) => r.key === key))
+        logger.info('Telegram accepted a notification');
+    } catch (error) {
+      const delay = Math.max(
+        Math.min(60, (retry?.delay ?? 1) * 2),
+        error instanceof TelegramFault ? error.retry : 0,
+      );
+      this.retries.set(key, { after: Date.now() + delay * 1000, delay });
+      logger.warn('Telegram notification retry in ' + delay + 's');
+      this.ctx.failed?.();
+    } finally {
+      this.sending.delete(key);
+    }
+  }
+  private async notice(key: string, message: Message) {
+    await this.once(key, async () => {
+      await this.send(message);
+      this.reserve(key);
+    });
+  }
   private async requests(t: DesktopTask, current: () => boolean, refresh = false) {
+    const offered = new Set<string>();
     for (const o of offers(t, Date.now())) {
       const e = o.ticket && o.ticket.kind !== 'input' ? 'approval' : 'question';
       if (!current() || !this.ctx.prefs.events.includes(e) || !stillCurrent(o, Date.now()))
         continue;
+      offered.add(e);
       if (refresh && this.ctx.prefs.details && o.prompt) {
         const old = this.ctx.receipts.find((r) => r.key === o.key);
         if (old && !old.message && Date.now() - old.at >= 300000)
           this.ctx.receipts.splice(this.ctx.receipts.indexOf(old), 1);
       }
-      if (this.reserve(o.key)) await this.present(o);
+      await this.once(o.key, () => this.present(o));
+    }
+    // An already-running thread may expose flags but no actionable server
+    // request after reconnect. Never synthesize a reply or approval button.
+    for (const flag of new Set(t.status.activeFlags)) {
+      const event = flag === 'waitingOnApproval' ? 'approval' : 'question';
+      if (!current() || offered.has(event) || !this.ctx.prefs.events.includes(event)) continue;
+      const key = fingerprint(t.scope.account, t.scope.workspace, t.threadId, t.turnId, flag);
+      await this.notice(
+        key,
+        join('\n', notification(event, this.words, this.label(t)), this.words.local),
+      );
     }
   }
-  private reserve(key: string) {
+  private reserve(key: string, message = 0, at = Date.now()) {
     const c = this.ctx;
     if (c.receipts.some((r) => r.key === key)) return false;
     if (c.receipts.length >= 2048) {
@@ -156,7 +230,7 @@ export class Board {
       if (i < 0) return false;
       c.receipts.splice(i, 1);
     }
-    c.receipts.push({ key, message: 0, at: Date.now() });
+    c.receipts.push({ key, message, at });
     c.save();
     return true;
   }
@@ -188,14 +262,18 @@ export class Board {
     const old = receipts.find((r) => r.key === key);
     if (old && !old.message && Date.now() - old.at >= 300000)
       receipts.splice(receipts.indexOf(old), 1);
-    if (!this.reserve(key)) return !!old?.message;
-    await this.present({
-      task: t,
-      turn: t.turnId,
-      key,
-      goal: info.data.goal,
-      expires: Date.now() + 300000,
-    });
+    if (old && receipts.includes(old)) return !!old.message;
+    const turn = t.turnId,
+      goal = info.data.goal;
+    await this.once(key, () =>
+      this.present({
+        task: t,
+        turn,
+        key,
+        goal,
+        expires: Date.now() + 300000,
+      }),
+    );
     return true;
   }
   private result(card: DisplayedCard, outcome: Result, selection?: string) {
@@ -219,6 +297,25 @@ export class Board {
           ? this.result(card, waiting ? 'expired' : 'closed')
           : notification('closed', this.words),
         card.replyOnly,
+      );
+    }
+    // Rotation may finish between scans. These non-interactive reminders
+    // only include a project label when details are explicitly enabled.
+    for (const { key, decision, label } of sharedDesktop.automation?.decisionNotices() ?? []) {
+      if (
+        !this.ctx.prefs.events.some(
+          (e) => (e === 'question' || e === 'approval') && (decision === 'both' || e === decision),
+        )
+      )
+        continue;
+      await this.notice(
+        key,
+        join(
+          '\n',
+          styled(this.words.held),
+          this.ctx.prefs.details && label && '📁 ' + label.replace(/[\r\n]/g, ' '),
+          this.words.heldHelp,
+        ),
       );
     }
     if (!user || !link) {

@@ -153,19 +153,18 @@ export const trSettings = {
     recovery: {
       autoSwitch: 'Otomatik hesap geçişi',
       switchHelp:
-        'Beş saatlik kota %5’e düştüğünde veya çalışma alanı kredisi tükendiğinde hesap değiştirir. Yalnız haftalık sınır varsa onu izler. ChatGPT yeniden açılır ve kota nedeniyle duran görevleri sürdürmeyi dener. Yeni hesap farklı bir ekibe ait olabilir ve görev geçmişine erişebilir. Uygun hesap yoksa görevler kaydedilir ve bağlı Codex oturumu kota yenilenene kadar kapatılır.',
+        'Beş saatlik kota %5’e düştüğünde veya çalışma alanı kredisi tükendiğinde hesap değiştirir. Yalnız haftalık sınır varsa onu izler. ChatGPT yeniden açılır ve kota nedeniyle duran görevleri sürdürmeyi dener. Yanıt veya onay bekleyen görevler duraklatılır ve yalnızca diğer görevler otomatik sürdürülür. Yeni hesap farklı bir ekibe ait olabilir ve görev geçmişine erişebilir. Uygun hesap yoksa görevler kaydedilir ve bağlı Codex oturumu kota yenilenene kadar kapatılır.',
       recoverOnRestart: 'Kesilen görevleri aynı hesapta sürdür',
       restartHelp:
         'ChatGPT beklenmedik şekilde kapanırsa yeniden açıldığında yarım kalan görevleri sürdürmeyi dener. Hesap geçişi için bu ayar gerekmez.',
       next: 'Sıradaki hesap',
       taskReview:
-        'Önceki geçişten sonra bazı görevlerin devam ettiği doğrulanamadı. Görevleri kontrol edin. Kota takibi sürüyor.',
+        'Bazı görevler otomatik sürdürülmedi veya devam ettikleri doğrulanamadı. Bu görevleri ChatGPT’de kontrol edin. Kota takibi sürüyor.',
       dismiss: 'Kontrol ettim, kaydı temizle',
       status: {
         off: 'Otomatik geçiş ve görevleri sürdürme kapalı.',
         checking: 'ChatGPT bağlantısı ve görevler kontrol ediliyor.',
         noQuota: 'Güncel kota bilgisi bekleniyor.',
-        waiting: 'Bir görev yanıt veya onay bekliyor. Yanıt verdiğinizde kontrol devam edecek.',
         unsafe:
           'Bir görev henüz duraklatılamıyor. QuotaWing görev durumunu yeniden kontrol edecek.',
         unavailable: 'Etkin hesap doğrulanamadı. ChatGPT’deki hesabı kontrol edin.',

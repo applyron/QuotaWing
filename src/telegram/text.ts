@@ -6,6 +6,9 @@ export const tr = {
   approval: '🟠 Onay bekleniyor',
   done: '✅ Görev tamamlandı',
   paused: '⏸ Görev duraklatıldı',
+  held: '⏸ Yanıt veya onay gereken görev ayrıldı',
+  heldHelp:
+    'Kota geçişinde bu görev otomatik sürdürülmedi. ChatGPT’de isteği kontrol edin. Diğer görevler için geçiş devam ediyor.',
   error: '🔴 Görev başarısız',
   errorHelp: 'Hata ayrıntılarını ChatGPT’de inceleyin.',
   quota: '🟡 Kota %5 veya altında',
@@ -71,6 +74,9 @@ export const en: TelegramText = {
   approval: '🟠 Approval needed',
   done: '✅ Task completed',
   paused: '⏸ Task paused',
+  held: '⏸ Task set aside for a reply or approval',
+  heldHelp:
+    'This task was excluded from automatic recovery during quota rotation. Check it in ChatGPT. Other tasks can continue.',
   error: '🔴 Task failed',
   errorHelp: 'See ChatGPT for error details.',
   quota: '🟡 5% quota or less remaining',

@@ -142,7 +142,7 @@ export class DesktopTask {
   operation?: z.infer<typeof turn>['status'];
   goal?: z.infer<typeof goal>;
   readonly commands = new Set<string>();
-  private unresolved = new Set<string>();
+  private unresolved = new Map<string, z.infer<typeof item>>();
   get unsafe() {
     return this.unresolved.size > 0;
   }
@@ -170,6 +170,28 @@ export class DesktopTask {
   }
   get waiting() {
     return !!(this.questionId || this.pending.size || this.status.activeFlags?.length);
+  }
+  get decision() {
+    const phase = this.phase();
+    return phase === 'approval' || phase === 'question' || phase === 'both' ? phase : undefined;
+  }
+  // Only the exact operation awaiting consent may be cancelled with its turn.
+  // An unrelated write or tool call still has to finish first.
+  canPauseStep(step: z.infer<typeof item>) {
+    if (canResumeStep(step)) return true;
+    return (
+      step.status === 'inProgress' &&
+      !!step.id &&
+      [...this.pending.values()].some(
+        (p) =>
+          p.itemId === step.id &&
+          ((p.kind === 'file' && step.type === 'fileChange') ||
+            (p.kind === 'input' && step.type === 'dynamicToolCall')),
+      )
+    );
+  }
+  get canPause() {
+    return [...this.unresolved.values()].every((step) => this.canPauseStep(step));
   }
   private progress?: TaskSummary['progress'];
   private phase(): TaskSummary['phase'] {
@@ -201,7 +223,12 @@ export class DesktopTask {
     if (i.id) this.lastStep = i.id;
     if (i.type === 'commandExecution' && i.id) this.commands.add(i.id);
     const key = JSON.stringify([i.type, i.id]);
-    if (!canResumeStep(i)) this.unresolved.add(key);
+    if (!canResumeStep(i))
+      this.unresolved.set(key, {
+        id: i.id,
+        type: i.type,
+        status: i.status === 'inProgress' ? i.status : undefined,
+      });
     else this.unresolved.delete(key);
     if (i.type === 'agentMessage' && i.questions?.length) {
       this.questionId = i.id;

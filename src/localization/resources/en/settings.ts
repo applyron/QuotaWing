@@ -152,19 +152,18 @@ export const enSettings = {
     recovery: {
       autoSwitch: 'Automatic account switching',
       switchHelp:
-        'Switch at 5% or less of the five-hour quota or when workspace credits run out. Weekly-only plans use the weekly quota. ChatGPT reopens and tries to resume interrupted and quota-limited tasks across projects. The new account may belong to another team and have access to task history. When no account is available, tasks are saved and the connected Codex session closes until quota renews.',
+        'Switch at 5% or less of the five-hour quota or when workspace credits run out. Weekly-only plans use the weekly quota. ChatGPT reopens and tries to resume interrupted and quota-limited tasks across projects. Tasks awaiting a reply or approval are paused for manual review. The new account may belong to another team and have access to task history. When no account is available, tasks are saved and the connected Codex session closes until quota renews.',
       recoverOnRestart: 'Resume interrupted tasks on the same account',
       restartHelp:
         'If ChatGPT closes unexpectedly, try to resume unfinished tasks when it reopens. Automatic account switching works independently.',
       next: 'Next account',
       taskReview:
-        'Some tasks could not be verified after the previous switch. Check those tasks. Quota monitoring continues.',
+        'Some tasks were left paused or could not be verified. Check them in ChatGPT. Quota monitoring continues.',
       dismiss: 'Reviewed, clear the record',
       status: {
         off: 'Automatic switching and task recovery are off.',
         checking: 'Checking the ChatGPT connection and tasks.',
         noQuota: 'Waiting for current quota information.',
-        waiting: 'A task needs a reply or approval. Checks will resume once you respond.',
         unsafe: 'A task cannot be paused yet. QuotaWing will check its status again.',
         unavailable: 'Could not verify the active account. Check your account in ChatGPT.',
         noTarget: 'No other account with enough quota could be verified.',

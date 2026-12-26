@@ -48,7 +48,9 @@ Linux’ta `sha256sum -c SHA256SUMS_linux_x64.txt --ignore-missing` çıktısın
 - **Windows** üzerinde doğrudan tanınan uygulamayı hedefleyen, ek parametresiz kişisel masaüstü ve Başlat menüsü kısayolları desteklenir. Terminalden ortak bağlantı yalnız Linux’ta çalışır.
 - **Geri almak için** QuotaWing’i taşımadan veya kaldırmadan önce bağlantıyı kapatın. İki otomasyon seçeneği kapanır ve yönetilen başlatıcılar geri yüklenir. Elle değiştirdiğiniz kısayolları ayrıca kontrol edin. Linux’ta özgün dosyalar geri alınana kadar başlatıcının yanında `.quotawing-original-*` adıyla tutulur.
 
-**Otomatik hesap geçişi** ve **kesilen görevleri aynı hesapta sürdürme** ayrı ayrı açılır. İkisi de başlangıçta kapalıdır. Otomatik geçiş beş saatlik kota %5 veya altına düşünce devreye girer. Yalnız haftalık sınır olduğu doğrulanırsa haftalık kotayı izler. Hedef hesabın doğrulanmış, arşiv dışında ve ilgili her dönemde %10’dan fazla kotaya sahip olması gerekir. Eksik veriler, bekleyen onaylar ve güvenle kesilemeyen işlemler geçişi engelleyebilir.
+**Otomatik hesap geçişi** ve **kesilen görevleri aynı hesapta sürdürme** ayrı ayrı açılır. İkisi de başlangıçta kapalıdır. Otomatik geçiş beş saatlik kota %5 veya altına düşünce devreye girer. Yalnız haftalık sınır olduğu doğrulanırsa haftalık kotayı izler. Hedef hesabın doğrulanmış, arşiv dışında ve ilgili her dönemde %10’dan fazla kotaya sahip olması gerekir. Eksik veriler ve güvenle kesilemeyen işlemler geçişi engelleyebilir.
+
+**Yanıt veya onay bekleyen görevler** diğer projelerin geçişini engellemez. QuotaWing geçiş sırasında bu görevleri duraklatır ve kontrol etmeniz için işaretler. Yanıt göndermez, onay vermez ve bu görevleri kendiliğinden sürdürmez. İlgili Telegram bildirimi açıksa ayrı bir uyarı gönderir. Geçişten sonra eski düğmeler geçersizdir. İsteği ChatGPT’de kontrol edin.
 
 **Hesaplar → Hesap ayrıntıları → Otomatik geçişten hariç tut** seçeneğini açıp **Düzeni kaydet** düğmesine basın. Hesap listede kalır ve elle seçilebilir. Sınıra gelince diğer uygun hesaplara geçiş devam eder.
 

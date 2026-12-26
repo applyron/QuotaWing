@@ -8,11 +8,18 @@ import { resolveCodexExecutable } from './codexExecutable';
 import { serverEndpoint } from '../../codex/desktop/linux';
 import { DesktopConnection } from '../../codex/desktop/session';
 import { DesktopTask } from '../../codex/desktop/tasks';
-import { captureTask, checkpointSchema, recoverTask } from '../../codex/desktop/recovery';
+import {
+  captureTask,
+  checkpointSchema,
+  confirmInterruption,
+  recoverTask,
+} from '../../codex/desktop/recovery';
 
-it.runIf(process.platform === 'linux' && process.env.QUOTAWING_SKIP_CODEX_CONTRACT !== '1')(
-  'recovers a real usage-limited goal once after replacing the isolated app-server',
-  async () => {
+it
+  .runIf(process.platform === 'linux' && process.env.QUOTAWING_SKIP_CODEX_CONTRACT !== '1')
+  .each(['quota', 'approval'])(
+  'handles %s on an isolated Codex app-server without replaying decisions',
+  async (mode) => {
     const root = process.env.QUOTAWING_TEST_HOME!;
     const home = path.join(root, '.codex');
     const cli = resolveCodexExecutable();
@@ -25,6 +32,23 @@ it.runIf(process.platform === 'linux' && process.env.QUOTAWING_SKIP_CODEX_CONTRA
       }
       // Hold the second request open so the real server can report the resumed turn.
       if (++requests !== 1) return;
+      if (mode === 'approval') {
+        const item = {
+          type: 'function_call',
+          call_id: 'test-call',
+          name: 'exec_command',
+          arguments: JSON.stringify({ cmd: 'echo test > approval-marker' }),
+        };
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        for (const event of [
+          { type: 'response.created', response: { id: 'r1' } },
+          { type: 'response.output_item.done', item },
+          { type: 'response.completed', response: { id: 'r1', output: [item] } },
+        ])
+          res.write('event: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n');
+        res.end();
+        return;
+      }
       res.writeHead(429, { 'content-type': 'application/json' }).end(
         JSON.stringify({
           error: {
@@ -101,6 +125,37 @@ request_max_retries=0
       }
     }
     try {
+      if (mode === 'approval') {
+        await run('approval', async (rpc) => {
+          const { thread } = (await rpc.request('thread/start', {
+            cwd: root,
+            approvalPolicy: 'untrusted',
+            sandbox: 'read-only',
+          })) as { thread: { id: string; cwd: string; status: { type: 'idle' } } };
+          const threadId = thread.id;
+          task = new DesktopTask(
+            { instance: 'before', account: 'local', workspace: 'test' },
+            thread,
+          );
+          await rpc.request('turn/start', { threadId, input: [{ type: 'text', text: 'test' }] });
+          await expect.poll(() => task?.decision, { timeout: 5000 }).toBe('approval');
+          const mark = await captureTask(rpc, task);
+          expect(mark).toMatchObject({ waiting: true, decision: 'approval', safe: true });
+          await rpc.request('turn/interrupt', { threadId, turnId: mark.turn });
+          await expect.poll(() => confirmInterruption(rpc, mark)).toBe(true);
+          expect(
+            await recoverTask(
+              rpc,
+              mark,
+              () => true,
+              () => {},
+            ),
+          ).toBe('review');
+          expect(starts).toBe(1);
+          expect(fs.existsSync(path.join(root, 'approval-marker'))).toBe(false);
+        });
+        return;
+      }
       const record = await run('before', async (rpc) => {
         const { thread } = (await rpc.request('thread/start', { cwd: root })) as {
           thread: { id: string; cwd: string; status: { type: 'idle' } };

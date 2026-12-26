@@ -26,6 +26,7 @@ export const checkpointSchema = z.object({
   step: z.string().nullable(),
   commands: z.array(z.string()).optional(),
   waiting: z.boolean(),
+  decision: z.enum(['question', 'approval', 'both']).optional(),
   safe: z.boolean(),
   stage: z.enum(['saved', 'attached', 'activated', 'sent', 'natural', 'review']),
 });
@@ -72,6 +73,13 @@ function safeFailedTurn(items: Parameters<typeof pendingQuestion>[0] | undefined
 }
 export async function captureTask(rpc: Rpc, task: DesktopTask): Promise<Checkpoint> {
   const { thread, turn, data } = await inspectTask(rpc, task.threadId);
+  const decision =
+    task.decision ??
+    (thread.status.activeFlags?.includes('waitingOnApproval')
+      ? 'approval'
+      : data.waiting
+        ? 'question'
+        : undefined);
   if (
     task.quotaFailure &&
     task.operation === 'failed' &&
@@ -83,7 +91,8 @@ export async function captureTask(rpc: Rpc, task: DesktopTask): Promise<Checkpoi
     return {
       ...data,
       quotaFailure: true,
-      waiting: task.waiting || data.waiting,
+      waiting: !!decision,
+      decision,
       safe:
         !task.unsafe &&
         safeFailedTurn(turn.items) &&
@@ -109,8 +118,11 @@ export async function captureTask(rpc: Rpc, task: DesktopTask): Promise<Checkpoi
     ...data,
     step: data.step ?? task.lastStep ?? null,
     commands: [...task.commands],
-    waiting: data.waiting || task.waiting,
-    safe: (data.safe || observed) && !task.unsafe,
+    waiting: !!decision,
+    decision,
+    safe: decision
+      ? task.canPause && !!turn.items && turn.items.every((step) => task.canPauseStep(step))
+      : (data.safe || observed) && !task.unsafe,
     stage: 'saved',
   };
 }
@@ -135,10 +147,20 @@ export async function confirmInterruption(rpc: Rpc, record: Checkpoint) {
     turn.id !== record.turn ||
     data.goal !== record.goal ||
     data.project !== record.project ||
+    thread.status.type !== 'idle' ||
+    thread.status.activeFlags?.length
+  )
+    return false;
+  // A question can remain in the transcript after an interruption. Retain
+  // the decision for review, never use the transcript as a live RPC ticket.
+  if (data.waiting) {
+    record.waiting = true;
+    record.decision ??= 'question';
+  }
+  if (record.waiting) return true;
+  if (
     !turn.items?.length ||
     !turn.items.every(canResumeStep) ||
-    data.waiting ||
-    thread.status.type !== 'idle' ||
     (data.goalStatus && !['active', 'paused'].includes(data.goalStatus))
   )
     return false;
@@ -187,10 +209,18 @@ export async function recoverTask(
     if (
       !valid() ||
       data.project !== record.project ||
-      data.waiting ||
       (thread.status.type === 'systemError' && !record.quotaFailure)
     )
       return 'review' as const;
+    if (data.waiting) {
+      if (turn.id === record.turn && data.goal === record.goal) {
+        record.waiting = true;
+        record.decision = thread.status.activeFlags?.includes('waitingOnApproval')
+          ? 'approval'
+          : 'question';
+      }
+      return 'review' as const;
+    }
     // A naturally completed turn can clear its goal before we observe it.
     if (turn.status === 'completed' || (turn.id !== record.turn && turn.status === 'inProgress'))
       return 'natural' as const;

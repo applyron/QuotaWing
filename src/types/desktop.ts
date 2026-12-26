@@ -4,7 +4,6 @@ export const automationStatusSchema = z.object({
     'off',
     'checking',
     'noQuota',
-    'waiting',
     'unsafe',
     'unavailable',
     'noTarget',

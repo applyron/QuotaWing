@@ -48,7 +48,9 @@ The **orange area of the tray icon** tracks the remaining five-hour quota, or th
 - **Windows** supports eligible personal desktop and Start menu shortcuts pointing directly to the recognized app without extra arguments. Shared terminal launching is Linux-only.
 - **To undo**, turn the connection off before moving or uninstalling QuotaWing. This disables both automation options and restores managed launchers. Check manually edited shortcuts separately. Linux originals are kept beside replaced files under `.quotawing-original-*` until restored.
 
-**Automatic switching** and **same-account recovery** are separate and off by default. When enabled, switching watches for 5% or less remaining in the five-hour window, or the weekly window on confirmed weekly-only plans. It needs fresh data and a verified, non-archived candidate with more than 10% left in each applicable window. Unknown quotas, pending approvals and unsafe states can prevent a switch.
+**Automatic switching** and **same-account recovery** are separate and off by default. When enabled, switching watches for 5% or less remaining in the five-hour window, or the weekly window on confirmed weekly-only plans. It needs fresh data and a verified, non-archived candidate with more than 10% left in each applicable window. Unknown quotas and unsafe operations can prevent a switch.
+
+**Tasks awaiting a reply or approval** do not prevent other projects from switching. During a switch QuotaWing pauses these tasks and flags them for review. It never answers, grants approval or resumes them automatically. When the corresponding Telegram notification is enabled, a separate notice is sent. Previous buttons expire on switching. Review the request in ChatGPT.
 
 In **Accounts**, open the account details, enable **Exclude from automatic switching** and choose **Save details**. The account stays visible and can be selected manually. At the threshold, switching continues with other eligible accounts.
 
