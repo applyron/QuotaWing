@@ -24,7 +24,7 @@ _Görüntülerde örnek hesaplar kullanıldı. Tam boyutta incelemek için görs
 
 [Releases](https://github.com/applyron/QuotaWing/releases/latest) bölümünden sisteminize uygun paketi ve ilgili SHA256SUMS dosyasını indirin. Kurmadan önce dosyanın özetini kontrol edin. Paketlerde dijital imza yoktur.
 
-**Ayarlar → Gelişmiş → Güncellemeler** varsayılan olarak masaüstü bildirimi gönderir. QuotaWing açılışta ve altı saatte bir GitHub’da kararlı sürüm arar. Hesap ve proje verileri gönderilmez. **Yalnızca elle** seçeneği zamanlanmış denetimleri durdurur. **Otomatik kur** seçildiğinde paket indirilir ve GitHub’ın SHA-256 özetiyle doğrulanır. Kurulum için QuotaWing’in tepside olması, izlenen görevlerin ve onayların tamamlanması beklenir. Windows’ta kullanıcıya özel kurulum sessiz çalışır. Linux ZIP kurulumu için kullanıcıya ait ayrı bir klasör ve `bsdtar` veya `unzip` gerekir. Önceki kurulum aynı üst klasörde korunur. DEB güncellemesi onay için sistem yükleyicisini açar.
+**Ayarlar → Gelişmiş → Güncellemeler** varsayılan olarak masaüstü bildirimi gönderir. QuotaWing açılışta ve altı saatte bir GitHub’da kararlı sürüm arar. Hesap ve proje verileri gönderilmez. **Yalnızca elle** seçeneği zamanlanmış denetimleri durdurur. **Otomatik kur** seçildiğinde paket indirilir ve GitHub’ın SHA-256 özetiyle doğrulanır. Otomatik kurulum için QuotaWing’in tepside olması, izlenen görevlerin ve onayların tamamlanması beklenir. Elle başlatılan kurulum görevlerin bitmesini beklemez. Windows’ta kullanıcıya özel kurulum sessiz çalışır. Linux ZIP kurulumu için kullanıcıya ait ayrı bir klasör ve `bsdtar` veya `unzip` gerekir. Önceki kurulum aynı üst klasörde korunur. DEB güncellemesi onay için sistem yükleyicisini açar.
 
 | Sistem      | Paket | Kurulum                                                                                                                                                        |
 | ----------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -50,7 +50,9 @@ Linux’ta `sha256sum -c SHA256SUMS_linux_x64.txt --ignore-missing` çıktısın
 
 **Otomatik hesap geçişi** ve **kesilen görevleri aynı hesapta sürdürme** ayrı ayrı açılır. İkisi de başlangıçta kapalıdır. Otomatik geçiş beş saatlik kota %5 veya altına düşünce devreye girer. Yalnız haftalık sınır olduğu doğrulanırsa haftalık kotayı izler. Hedef hesabın doğrulanmış, arşiv dışında ve ilgili her dönemde %10’dan fazla kotaya sahip olması gerekir. Eksik veriler, bekleyen onaylar ve güvenle kesilemeyen işlemler geçişi engelleyebilir.
 
-ChatGPT kapandıktan sonra geçiş başarısız olursa QuotaWing görev kayıtlarını korur ve önceki hesabı otomatik açmaz. Ayarlar → Genel bölümünden kurtarma kaydını temizlemeden önce hesabı ve kesilen görevleri kontrol edin.
+**Hesaplar → Hesap ayrıntıları → Otomatik geçişten hariç tut** seçeneğini açıp **Düzeni kaydet** düğmesine basın. Hesap listede kalır ve elle seçilebilir. Sınıra gelince diğer uygun hesaplara geçiş devam eder.
+
+Haftalık kotanın tamamen tükenmesi de geçişi başlatır. Eşikte uygun hesap yoksa QuotaWing güvenle kesilebilen görevleri kaydeder, yönettiği ChatGPT ve Codex oturumunu kapatır ve açık kaldığı sürece kotaları denetler. Kota yenilendiğinde önceki hesap da uygunsa yeniden seçilebilir. QuotaWing yeniden başlasa bile bekleme kaydı korunur. Hesap ya da görev kimliği doğrulanamazsa otomatik devam durur. Ayarlar → Genel bölümünden kurtarma kaydını temizlemeden önce hesabı ve kesilen görevleri kontrol edin.
 
 > [!WARNING]
 > Geçiş çalışan bir komutu kesebilir. ChatGPT yeniden açıldığında görevler başka bir hesapta, hatta başka bir ekipte sürdürülebilir. Bağlı tüm projeler kapsama girer. Görev geçmişi farklı bir çalışma alanına aktarılabilir. Yarım kalan komutları tekrarlamadan önce hangi işlemlerin tamamlandığını kontrol edin. Kesintisiz çalışma ve görev kurtarma garantisi yoktur.

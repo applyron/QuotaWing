@@ -1,3 +1,4 @@
+import { rotationExclusions } from '@/codex/accountPreferences';
 import { ipc } from '@/ipc/manager';
 import { useEffect, useEffectEvent, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -29,13 +30,20 @@ export function useDesktopSwitch(openAccounts: () => void, isDashboard: () => bo
     switchInProgress,
   } = useCodexAccountOverview(true);
   useEffect(() => {
-    void ipc.client.system
-      .setArchivedAccounts(
-        unavailable
-          ? null
-          : Object.keys(prefs.entries).filter((key) => prefs.entries[key].archived),
-      )
-      .catch(() => {});
+    let cancelled = false;
+    let retry: ReturnType<typeof setTimeout>;
+    const sync = () => {
+      void ipc.client.system
+        .setRotationExclusions(unavailable ? null : rotationExclusions(prefs))
+        .catch(() => {
+          if (!cancelled) retry = setTimeout(sync, 2000);
+        });
+    };
+    sync();
+    return () => {
+      cancelled = true;
+      clearTimeout(retry);
+    };
   }, [prefs, unavailable]);
   const refresh = useRefreshAllCodexAccounts();
   const refreshCurrent = useRefreshCodexStatus();

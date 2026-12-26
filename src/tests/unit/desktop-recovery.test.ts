@@ -320,6 +320,13 @@ it('ranks eligible accounts across teams without project or account selection', 
     300,
   ]);
   expect(criticalPeriod({ ...a.snapshot!, quota: a.snapshot!.quota! }, 301)).toBeNull();
+  a.snapshot!.quota!.primary!.usedPercent = 5;
+  a.snapshot!.quota!.secondary!.usedPercent = 100;
+  expect(criticalPeriod({ ...a.snapshot!, quota: a.snapshot!.quota! }, 100)).toEqual([
+    'codex',
+    10080,
+    1000,
+  ]);
 });
 
 it('accepts at most a one-second reset drift within a confirmed critical window', () => {

@@ -1,4 +1,7 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { markUpdateInstallQuitIntent, resetQuitIntentForTesting } from '../../utils/quitIntent';
+import { fingerprint } from '../../codex/desktop/recovery';
+import { preferenceKey } from '../../codex/accountPreferences';
 import { DesktopAutomation } from '../../codex/desktop/automation';
 import { DesktopTask } from '../../codex/desktop/tasks';
 import type { SharedDesktop } from '../../codex/desktop/service';
@@ -12,12 +15,18 @@ const fixture = vi.hoisted(() => ({
   stop: vi.fn(),
   inspect: vi.fn(),
   active: vi.fn(),
+  acquireSwitch: vi.fn(),
+  interruptReply: vi.fn(),
+  confirmation: vi.fn(),
 }));
 vi.mock('../../codex/codexAuthOperationLock', () => ({
   runWithCodexAuthOperationLock: (run: () => unknown) => run(),
 }));
 vi.mock('../../codex/codexSwitchLock', () => ({
-  runWithCodexSwitchLock: (run: () => unknown) => run(),
+  runWithCodexSwitchLock: async (run: () => unknown) => {
+    await fixture.acquireSwitch();
+    return run();
+  },
 }));
 vi.mock('../../codex/codexAdapter/localSettings', () => ({
   getLocalCodexSetting: (key: string) => fixture.data.get(key) ?? null,
@@ -54,6 +63,7 @@ vi.mock('../../codex/desktop/managed', () => ({
   }),
 }));
 vi.mock('../../codex/desktop/publishQuota', () => ({
+  matchesActiveProfile: () => true,
   matchesDesktopAccount: (scope: { workspace: string }, record: { id: string }) =>
     scope.workspace === record.id,
 }));
@@ -73,6 +83,7 @@ beforeEach(() => {
   fixture.data.clear();
   fixture.inspect.mockResolvedValue(idle);
 });
+afterEach(resetQuitIntentForTesting);
 
 function scenario() {
   const now = Date.now();
@@ -94,9 +105,12 @@ function scenario() {
   });
   const rows = [row('a', 94), row('stale', 2), row('b', 24)];
   fixture.list.mockResolvedValue(rows);
-  fixture.probe.mockRejectedValueOnce(Error('expired')).mockResolvedValue({
-    status: { ...rows[2].snapshot, liveAccountIdentityKey: getCodexRecordIdentityKey(rows[2]) },
-  });
+  fixture.probe
+    .mockReset()
+    .mockRejectedValueOnce(Error('expired'))
+    .mockResolvedValue({
+      status: { ...rows[2].snapshot, liveAccountIdentityKey: getCodexRecordIdentityKey(rows[2]) },
+    });
   fixture.switch.mockResolvedValue({ code: 'completed' });
   fixture.active.mockResolvedValue({ ...rows[2], isActive: true });
   const scope = { account: 'user', workspace: 'a', instance: '10/11/12' };
@@ -132,14 +146,18 @@ function scenario() {
     ]),
   );
   const starts: unknown[] = [];
-  function connection(index: number) {
+  function connection(index: number, reopened = false) {
     const account = rows[index];
     return {
       install: { launcher: 'chat' },
       sample: account.snapshot,
       index: {
         complete: true,
-        scope: { ...scope, instance: index ? '20/21/22' : scope.instance, workspace: account.id },
+        scope: {
+          ...scope,
+          instance: reopened ? '20/21/22' : scope.instance,
+          workspace: account.id,
+        },
         tasks,
         sync: async () => {},
       },
@@ -152,6 +170,7 @@ function scenario() {
             case 'account/rateLimits/read':
               return { accountId: account.id, rateLimits: account.snapshot.quota };
             case 'thread/read':
+              if (task.operation === 'interrupted') await fixture.confirmation();
               return { thread: { id: task.threadId, cwd: task.cwd, status: task.status } };
             case 'thread/goal/get':
               return { goal: null };
@@ -175,6 +194,7 @@ function scenario() {
             case 'turn/interrupt':
               task.status = { type: 'idle' };
               task.operation = 'interrupted';
+              await fixture.interruptReply();
               return {};
             case 'turn/start':
               starts.push(p);
@@ -186,18 +206,21 @@ function scenario() {
       },
     };
   }
-  let link = connection(0);
+  let link: ReturnType<typeof connection> | null = connection(0);
+  let destination = 2;
   const reopen = vi.fn(async () => {
-    link = connection(2);
+    link = connection(destination, true);
     return 20;
   });
   const desktop = {
     connection: () => link,
+    idleInstallation: () => (!link ? { launcher: 'chat' } : null),
     reopen,
     recoveryConnection: () => link,
   } as unknown as SharedDesktop;
   fixture.stop.mockImplementation((idle: () => boolean) => {
     if (!idle()) throw Error('not idle');
+    link = null;
   });
   const signal = vi.fn();
   const automation = new DesktopAutomation(desktop, signal);
@@ -210,13 +233,46 @@ function scenario() {
         item: { id: 'patch', type: 'fileChange', status },
       },
     });
-  function start(used = 95) {
+  function start(used = 95, exclude: number[] = []) {
     rows[0].snapshot.quota.primary.usedPercent = used;
-    automation.setArchived([]);
+    automation.setRotationExclusions(exclude.map((i) => preferenceKey(rows[i])));
     automation.configure({ autoSwitch: true, recoverOnRestart: false });
   }
-  return { desktop, signal, starts, rows, reopen, patch, start };
+  function renew(index: number) {
+    destination = index;
+    const a = rows[index];
+    a.snapshot.quota.primary.usedPercent = 0;
+    a.snapshot.quota.primary.resetsAt = Date.now() + 18000000;
+    a.snapshot.lastUpdatedAt = Date.now();
+    fixture.probe.mockReset().mockResolvedValue({
+      status: { ...a.snapshot, liveAccountIdentityKey: getCodexRecordIdentityKey(a) },
+    });
+    fixture.active.mockResolvedValue({ ...a, isActive: true });
+  }
+  return { desktop, signal, starts, rows, reopen, patch, start, automation, renew, tasks };
 }
+
+it('leaves the running desktop alone when an update wins the lock and re-arms after restart', async () => {
+  const prior = scenario();
+  fixture.acquireSwitch.mockImplementationOnce(markUpdateInstallQuitIntent);
+  prior.start();
+  await vi.waitFor(() => expect(fixture.acquireSwitch).toHaveBeenCalledOnce());
+  expect(fixture.probe).not.toHaveBeenCalled();
+  expect(fixture.stop).not.toHaveBeenCalled();
+  expect(fixture.switch).not.toHaveBeenCalled();
+  expect(fixture.data.has('desktop.recovery')).toBe(false);
+  expect(fixture.data.has('desktop.lastAttempt')).toBe(false);
+
+  resetQuitIntentForTesting();
+  const restarted = scenario();
+  restarted.start(94);
+  await vi.waitFor(() => expect(restarted.desktop.automationStatus?.().state).toBe('ready'));
+  restarted.rows[0].snapshot.quota.primary.usedPercent = 95;
+  restarted.desktop.onActivity?.();
+  await vi.waitFor(() => expect(restarted.signal).toHaveBeenCalledWith('done'));
+  expect(fixture.switch).toHaveBeenCalledOnce();
+  expect(restarted.starts).toHaveLength(2);
+});
 
 it('at 5% skips a stale recommendation, switches teams and resumes both projects without text', async () => {
   const { desktop, signal, starts, rows, patch, start } = scenario();
@@ -275,7 +331,7 @@ it.each([
   expect(reopen).not.toHaveBeenCalled();
   expect(starts).toEqual([]);
   expect(fixture.data.get('desktop.recovery')).toMatchObject({
-    phase: 'review',
+    phase: 'waitingQuota',
     tasks: [{ stage: 'saved' }, { stage: 'saved' }],
   });
 });
@@ -286,7 +342,7 @@ it('does not reopen the depleted account if the coordinator rejects the commit',
   fixture.active.mockResolvedValue(rows[0]);
   start();
   await vi.waitFor(() => expect(signal).toHaveBeenCalled());
-  expect(signal.mock.calls).toEqual([['review']]);
+  expect(signal.mock.calls).toEqual([['waitingQuota']]);
   expect(fixture.switch).toHaveBeenCalledOnce();
   expect(reopen).not.toHaveBeenCalled();
   expect(starts).toEqual([]);
@@ -315,4 +371,104 @@ it('does not resume on a target that has lost its quota since the probe', async 
   expect(reopen).toHaveBeenCalledOnce();
   expect(fixture.switch).toHaveBeenLastCalledWith('b', 'a', expect.any(String));
   expect(fixture.data.get('desktop.recovery')).toMatchObject({ phase: 'review' });
+});
+
+it('skips excluded targets and rotates away from a manually selected excluded source', async () => {
+  const { start, signal, renew, rows } = scenario();
+  renew(2);
+  fixture.data.set('desktop.lastAttempt', {
+    user: fingerprint(preferenceKey(rows[0])),
+    period: ['codex', 300, rows[0].snapshot.quota.primary.resetsAt],
+  });
+  start(95, [0, 1]);
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+  expect(fixture.probe).toHaveBeenCalledOnce();
+  expect(fixture.switch).toHaveBeenCalledWith('a', 'b', expect.any(String));
+});
+
+it.each([0, 2])(
+  'waits without a server across manager restart and resumes once on renewed row %i',
+  async (index) => {
+    const { start, signal, rows, desktop, renew, starts, reopen } = scenario();
+    for (const a of rows) a.snapshot.quota.primary.usedPercent = 100;
+    start(100, [1]);
+    await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('waitingQuota'));
+    expect(fixture.stop).toHaveBeenCalledOnce();
+    expect(fixture.switch).not.toHaveBeenCalled();
+    expect(desktop.connection()).toBeNull();
+    expect(fixture.data.get('desktop.recovery')).toMatchObject({
+      phase: 'waitingQuota',
+      tasks: [{ stage: 'saved' }, { stage: 'saved' }],
+    });
+    const fresh = new DesktopAutomation(desktop, signal);
+    fresh.configure({ autoSwitch: true, recoverOnRestart: false });
+    await vi.waitFor(() => expect(desktop.automationStatus?.().state).toBe('waitingQuota'));
+    expect(reopen).not.toHaveBeenCalled();
+    renew(1);
+    fresh.setRotationExclusions([preferenceKey(rows[1])]);
+    await new Promise((resolve) => setTimeout(resolve, 240));
+    expect(fixture.probe).not.toHaveBeenCalled();
+    expect(reopen).not.toHaveBeenCalled();
+    renew(index);
+    fresh.setRotationExclusions([preferenceKey(rows[1])]);
+    await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+    expect(fixture.switch).toHaveBeenCalledTimes(index === 0 ? 0 : 1);
+    expect(reopen).toHaveBeenCalledOnce();
+    expect(starts).toHaveLength(2);
+    expect(fixture.data.get('desktop.recovery')).toBeNull();
+    expect(fixture.stop).toHaveBeenCalledOnce();
+  },
+);
+
+it('does not interrupt approval requests or close the desktop on a failed quota probe', async () => {
+  const { tasks, start, desktop } = scenario();
+  tasks.get('one')!.status = { type: 'active', activeFlags: ['waitingOnApproval'] };
+  fixture.probe.mockReset().mockRejectedValue(Error('offline'));
+  start();
+  await vi.waitFor(() => expect(desktop.automationStatus?.().state).toBe('waiting'));
+  tasks.get('one')!.status = { type: 'active' };
+  desktop.onActivity?.();
+  await vi.waitFor(() => expect(desktop.automationStatus?.().state).toBe('blocked'));
+  expect(fixture.stop).not.toHaveBeenCalled();
+  expect(fixture.switch).not.toHaveBeenCalled();
+});
+
+it('retries after external processes drain with a fresh transaction and no second interruption', async () => {
+  const { start, signal, desktop, renew, starts } = scenario();
+  fixture.switch.mockResolvedValueOnce({ code: 'external_process' });
+  start();
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('waitingQuota'));
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 11000);
+  try {
+    renew(2);
+    desktop.onActivity?.();
+    await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+    expect(fixture.switch).toHaveBeenCalledTimes(2);
+    expect(fixture.switch.mock.calls[0][2]).not.toEqual(fixture.switch.mock.calls[1][2]);
+    expect(fixture.stop).toHaveBeenCalledOnce();
+    expect(starts).toHaveLength(2);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('confirms an interrupted turn after a lost response without sending duplicate requests', async () => {
+  const { start, signal, starts } = scenario();
+  fixture.interruptReply.mockRejectedValueOnce(Error('timeout'));
+  fixture.confirmation.mockRejectedValueOnce(Error('busy'));
+  start();
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+  expect(fixture.interruptReply).toHaveBeenCalledTimes(2);
+  expect(starts).toHaveLength(2);
+});
+
+it('will not close or switch when the interruption cannot be verified', async () => {
+  const { start, signal, starts } = scenario();
+  fixture.confirmation.mockRejectedValue(Error('unavailable'));
+  start();
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('review'));
+  expect(fixture.interruptReply).toHaveBeenCalledOnce();
+  expect(fixture.stop).not.toHaveBeenCalled();
+  expect(fixture.switch).not.toHaveBeenCalled();
+  expect(starts).toHaveLength(0);
 });

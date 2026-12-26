@@ -10,6 +10,7 @@ import {
 import { useAccountPreferences } from '@/hooks/useAccountPreferences';
 import type { CodexAccountRecord } from '@/codex/types';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 
 function colorLabels(t: ReturnType<typeof useTranslation>['t']) {
@@ -31,9 +32,15 @@ const colors = {
 
 export function AccountMarks({ entry }: { entry: AccountPreference }) {
   const { t } = useTranslation();
-  if (!entry.favorite && !entry.tag && !entry.note && !entry.group) return null;
+  if (!entry.excludeFromRotation && !entry.favorite && !entry.tag && !entry.note && !entry.group)
+    return null;
   return (
     <div className="text-muted-foreground mt-1 flex min-w-0 items-center gap-1.5 text-xs">
+      {entry.excludeFromRotation && (
+        <span className="text-foreground shrink-0 font-medium">
+          {t('codex.organize.manualOnly')}
+        </span>
+      )}
       {entry.favorite && (
         <Star
           className="text-primary size-3 shrink-0 fill-current"
@@ -111,6 +118,22 @@ export function AccountOrganization({ account }: { account: CodexAccountRecord }
           <Star className={draft.favorite ? 'text-primary fill-current' : ''} />
           {t('codex.organize.favorite')}
         </Button>
+      </div>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <label className="font-medium" htmlFor="exclude-from-rotation">
+            {t('codex.organize.exclude')}
+          </label>
+          <p id="rotation-help" className="text-muted-foreground mt-1 text-xs leading-5">
+            {t('codex.organize.excludeHelp')}
+          </p>
+        </div>
+        <Switch
+          id="exclude-from-rotation"
+          aria-describedby="rotation-help"
+          checked={draft.excludeFromRotation}
+          onCheckedChange={(excludeFromRotation) => change({ excludeFromRotation })}
+        />
       </div>
       <div className="grid grid-cols-2 gap-3">
         <label className="grid min-w-0 gap-1 text-xs">

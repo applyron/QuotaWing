@@ -80,7 +80,7 @@ export interface IPCClient {
     telegram(
       input: import('../types/telegram').TelegramAction,
     ): Promise<import('../types/telegram').TelegramView>;
-    setArchivedAccounts(keys: string[] | null): Promise<void>;
+    setRotationExclusions(keys: string[] | null): Promise<void>;
     dismissRecovery(): Promise<void>;
     desktopStatus(): Promise<import('../types/desktop').DesktopSummary>;
     launchDesktop(): Promise<import('../types/desktop').DesktopSummary>;

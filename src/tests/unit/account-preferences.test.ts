@@ -8,6 +8,7 @@ import {
   preferenceFor,
   preferenceKey,
   preferenceSchema,
+  rotationExclusions,
 } from '@/codex/accountPreferences';
 import {
   collectNotifications,
@@ -144,4 +145,22 @@ it('preserves hidden order, scopes notes to identity and keeps an externally act
   a.isActive = true;
   expect(accountLists(accounts, moved).visible).toContain(a);
   expect(collectNotifications(accounts, moved, {}, now, true).counts).toEqual(noAlert);
+});
+
+it('migrates local notes and keeps manual-only accounts visible but out of rotation', () => {
+  const a = row('1'),
+    b = row('2');
+  const legacy = { ...emptyPreference, excludeFromRotation: undefined, note: 'saved' };
+  const parsed = preferenceSchema.parse({
+    ...prefs,
+    entries: {
+      [preferenceKey(a)]: legacy,
+      [preferenceKey(b)]: { ...emptyPreference, excludeFromRotation: true },
+    },
+  });
+  expect(preferenceFor(parsed, a)).toMatchObject({ note: 'saved', excludeFromRotation: false });
+  expect(rotationExclusions(parsed)).toEqual([preferenceKey(b)]);
+  expect(accountLists([a, b], parsed).visible).toEqual([a, b]);
+  b.isActive = true;
+  expect(rotationExclusions(parsed)).toEqual([preferenceKey(b)]);
 });

@@ -153,7 +153,7 @@ export const trSettings = {
     recovery: {
       autoSwitch: 'Otomatik hesap geçişi',
       switchHelp:
-        '5 saatlik kotanın %5’i veya daha azı kaldığında önerilen hesaba geçer. 5 saatlik sınır yoksa haftalık kotayı izler. ChatGPT yeniden açılır ve kesilen görevler sürdürülür. Yeni hesap farklı bir ekibe ait olabilir ve görev geçmişine erişebilir.',
+        '5 saatlik kotanın %5’i veya daha azı kaldığında önerilen hesaba geçer. 5 saatlik sınır yoksa haftalık kotayı izler. ChatGPT yeniden açılır ve kesilen görevler sürdürülür. Yeni hesap farklı bir ekibe ait olabilir ve görev geçmişine erişebilir. Uygun hesap yoksa görevler kaydedilir ve bağlı Codex oturumu kota yenilenene kadar kapatılır.',
       recoverOnRestart: 'Kesilen görevleri aynı hesapta sürdür',
       restartHelp:
         'ChatGPT beklenmedik şekilde kapanırsa yeniden açıldığında yarım kalan görevleri sürdürmeyi dener. Hesap geçişi için bu ayar gerekmez.',
@@ -168,6 +168,8 @@ export const trSettings = {
           'Bir görev henüz duraklatılamıyor. QuotaWing görev durumunu yeniden kontrol edecek.',
         unavailable: 'Etkin hesap doğrulanamadı. ChatGPT’deki hesabı kontrol edin.',
         noTarget: 'Şu an yeterli kotası olan başka bir hesap doğrulanamadı.',
+        waitingQuota:
+          'Görevler kaydedildi. Uygun bir hesap bulunduğunda ChatGPT yeniden açılacak ve görevler sürdürülecek.',
         ready: 'Otomatik geçiş açık. Kalan kota izleniyor.',
         watching: 'Kesintilere karşı görevler izleniyor. Otomatik hesap geçişi kapalı.',
         switching: 'Görevler kaydediliyor ve hesap değiştiriliyor.',
@@ -175,7 +177,7 @@ export const trSettings = {
         done: 'Görevler kontrol edildi. İlerlemeyi ChatGPT’de görebilirsiniz.',
         rollback: 'Geçiş tamamlanamadı. Önceki hesap geri yüklendi. ChatGPT otomatik açılmadı.',
         review: 'İşlem tamamlanamadı. Devam etmeden önce hesabı ve görevleri kontrol edin.',
-        blocked: 'Otomatik geçiş durdu. Hesapları ve diğer Codex oturumlarını kontrol edin.',
+        blocked: 'Geçiş şu an yapılamıyor. QuotaWing otomatik olarak yeniden deneyecek.',
       },
     },
     desktop: {

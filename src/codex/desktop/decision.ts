@@ -1,25 +1,30 @@
 import type { CodexAccountRecord } from '../types';
 import { preferenceKey } from '../accountPreferences';
 import { recommendSwitch } from '../codexRecommendation';
-import { quotaDecision } from '../codexQuota';
+import { quotaDecision, readCodexQuota } from '../codexQuota';
 import type { Measurement } from './quota';
 
 export function nextAccount(
-  archived: ReadonlySet<string>,
+  excluded: ReadonlySet<string>,
   rows: CodexAccountRecord[],
   now: number,
 ) {
   // The quota endpoint identifies the workspace by accountId, not the local row ID.
   const current = rows.find((a) => a.isActive)?.accountId;
   return recommendSwitch(
-    rows.filter((a) => a.accountId !== current && !archived.has(preferenceKey(a))),
+    rows.filter((a) => a.accountId !== current && !excluded.has(preferenceKey(a))),
     now,
   );
 }
 export function criticalPeriod(sample: Measurement | undefined, now: number) {
   const decision = quotaDecision(sample, now);
-  if (!decision.critical || !sample) return null;
-  const minutes = decision.window === 'fiveHours' ? 300 : 10080;
+  if (!sample) return null;
+  // A fully exhausted weekly limit blocks usage even with a fresh short window.
+  const weeklyExhausted = readCodexQuota(sample, now).windows.some(
+    (w) => w.kind === 'weekly' && w.state === 'exhausted' && w.resetsAt,
+  );
+  if (!decision.critical && !weeklyExhausted) return null;
+  const minutes = !weeklyExhausted && decision.window === 'fiveHours' ? 300 : 10080;
   const window = [sample.quota.primary, sample.quota.secondary].find(
     (w) => w?.windowDurationMins === minutes,
   );

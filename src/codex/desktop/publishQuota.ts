@@ -8,6 +8,16 @@ import type { CodexAccountRecord } from '../types';
 import type { Scope } from './tasks';
 import type { QuotaSink } from './quota';
 
+export function matchesActiveProfile(active: CodexAccountRecord) {
+  return (
+    active.isActive &&
+    getLiveCodexAccountIdentityKey({
+      authFile: readCodexAuthFile(),
+      planType: active.snapshot?.session.planType,
+    }) === getCodexRecordIdentityKey(active)
+  );
+}
+
 export function matchesDesktopAccount(scope: Scope, active: CodexAccountRecord) {
   if (
     !active.isActive ||

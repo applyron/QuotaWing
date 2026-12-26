@@ -14,6 +14,7 @@ export const accountSorts = [
 const entrySchema = z.strictObject({
   favorite: z.boolean(),
   archived: z.boolean(),
+  excludeFromRotation: z.boolean().default(false),
   group: z.string().max(40),
   tag: z.string().max(24),
   color: z.enum(accountColors),
@@ -23,6 +24,7 @@ export type AccountPreference = z.infer<typeof entrySchema>;
 export const emptyPreference: AccountPreference = {
   favorite: false,
   archived: false,
+  excludeFromRotation: false,
   group: '',
   tag: '',
   color: 'green',
@@ -51,12 +53,19 @@ export const defaultPreferences: Preferences = {
 };
 
 // Signing in again may replace the identity while retaining the database row.
-export function preferenceKey(account: CodexAccountRecord) {
+export function preferenceKey(account: Pick<CodexAccountRecord, 'id' | 'accountId' | 'workspace'>) {
   return JSON.stringify([account.id, getCodexRecordIdentityKey(account)]);
 }
 export function preferenceFor(prefs: Preferences, account: CodexAccountRecord) {
   return prefs.entries[preferenceKey(account)] ?? emptyPreference;
 }
+export function rotationExclusions(prefs: Preferences) {
+  return Object.keys(prefs.entries).filter((key) => {
+    const entry = prefs.entries[key];
+    return entry.archived || entry.excludeFromRotation;
+  });
+}
+
 export function accountLists(accounts: CodexAccountRecord[], prefs: Preferences) {
   const archived: CodexAccountRecord[] = [];
   const visible = accounts.filter((account) => {

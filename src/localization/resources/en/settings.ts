@@ -152,7 +152,7 @@ export const enSettings = {
     recovery: {
       autoSwitch: 'Automatic account switching',
       switchHelp:
-        'Switch to the recommended account at 5% or less of the five-hour quota. For weekly-only plans, use the weekly quota. ChatGPT will reopen and try to resume tasks across all projects. The new account may belong to another team and have access to task history.',
+        'Switch to the recommended account at 5% or less of the five-hour quota. For weekly-only plans, use the weekly quota. ChatGPT will reopen and try to resume tasks across all projects. The new account may belong to another team and have access to task history. When no account is available, tasks are saved and the connected Codex session closes until quota renews.',
       recoverOnRestart: 'Resume interrupted tasks on the same account',
       restartHelp:
         'If ChatGPT closes unexpectedly, try to resume unfinished tasks when it reopens. Automatic account switching works independently.',
@@ -166,6 +166,8 @@ export const enSettings = {
         unsafe: 'A task cannot be paused yet. QuotaWing will check its status again.',
         unavailable: 'Could not verify the active account. Check your account in ChatGPT.',
         noTarget: 'No other account with enough quota could be verified.',
+        waitingQuota:
+          'Tasks saved. ChatGPT will reopen and resume them when an eligible account becomes available.',
         ready: 'Automatic switching is on. Monitoring remaining quota.',
         watching: 'Watching for interrupted tasks. Automatic account switching is off.',
         switching: 'Saving tasks and switching accounts.',
@@ -173,7 +175,7 @@ export const enSettings = {
         done: 'Tasks checked. View progress in ChatGPT.',
         rollback: 'Switch failed. The previous account was restored without reopening ChatGPT.',
         review: 'Could not finish. Check the account and tasks before continuing.',
-        blocked: 'Automatic switching stopped. Check accounts and other Codex sessions.',
+        blocked: 'Switching is temporarily blocked. QuotaWing will retry automatically.',
       },
     },
     desktop: {

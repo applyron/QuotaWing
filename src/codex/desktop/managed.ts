@@ -76,7 +76,11 @@ export function managedInstance(scope: Scope, install: Installation) {
           if (win) {
             if (!(await windowsDesktops(install.desktop)).includes(desktop)) return;
             await delay(800);
-          } else if (processInfo(desktop)?.start !== start && !processInfo(Number(pid))) return;
+          } else if (processInfo(desktop)?.start !== start) {
+            // The owner is gone. Its helpers may still be draining. Callers
+            // verify the process inventory before any account change.
+            return;
+          }
         }
       }
       throw Error('Desktop still running');

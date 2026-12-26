@@ -58,6 +58,9 @@ export class SharedDesktop {
   private launchUntil = 0;
   private launchedPid?: number;
   private requiredLauncher?: string;
+  idleInstallation() {
+    return this.state === 'ready' && !this.socket && !this.connecting ? this.installation : null;
+  }
   async reopen(launcher: string) {
     this.launchedPid = undefined;
     this.requiredLauncher = launcher;

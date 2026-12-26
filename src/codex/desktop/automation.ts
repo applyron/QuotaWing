@@ -3,6 +3,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { automationOff, type Automation } from '../../types/config';
 import type { AutomationStatus } from '../../types/desktop';
+import { getQuitIntent } from '../../utils/quitIntent';
+import { logger } from '../../utils/logger';
 import { preferenceKey } from '../accountPreferences';
 import { CodexAccountStore as store } from '../codexAccountStore';
 import { getCodexRecordIdentityKey } from '../codexIdentity';
@@ -16,7 +18,7 @@ import { runWithCodexAuthOperationLock } from '../codexAuthOperationLock';
 import { runWithCodexSwitchLock } from '../codexSwitchLock';
 import { CodexService } from '../service';
 import type { CodexAccountRecord } from '../types';
-import { matchesDesktopAccount } from './publishQuota';
+import { matchesDesktopAccount, matchesActiveProfile } from './publishQuota';
 import { quotaDecision, readCodexQuota } from '../codexQuota';
 import { criticalPeriod, nextAccount, samePeriod } from './decision';
 import { managedInstance } from './managed';
@@ -32,10 +34,19 @@ import { readScope } from './session';
 import type { SharedDesktop } from './service';
 
 const journal = z.object({
-  phase: z.enum(['watch', 'stopping', 'switching', 'opening', 'resuming', 'review']),
+  phase: z.enum([
+    'watch',
+    'waitingQuota',
+    'stopping',
+    'switching',
+    'opening',
+    'resuming',
+    'review',
+  ]),
   source: z.string(),
   instance: z.string().regex(/^\d+\/\d+\/\d+(\/\d+)?$/),
   manual: z.string(),
+  launcher: z.string().optional(),
   at: z.number(),
   target: z.string().optional(),
   transaction: z.string().optional(),
@@ -50,7 +61,12 @@ const read = () => journal.nullable().parse(getLocalCodexSetting(key, null, stri
 const save = (record: Journal | null) =>
   setLocalCodexSetting(key, record ? journal.parse(record) : null, strict);
 const lock = (action: () => Promise<void>) =>
-  runWithCodexAuthOperationLock(() => runWithCodexSwitchLock(action));
+  runWithCodexAuthOperationLock(() =>
+    runWithCodexSwitchLock(async () => {
+      // An update may have committed while this rotation was waiting for both locks.
+      if (getQuitIntent() === 'none') await action();
+    }),
+  );
 const owner = (link: Link) => managedInstance(link.index.scope, link.install);
 const activity = (link: Link) =>
   [...link.index.tasks.values()].filter(
@@ -109,7 +125,7 @@ async function probe(target: CodexAccountRecord) {
 }
 export class DesktopAutomation {
   private options: Automation = automationOff;
-  private archived?: Set<string>;
+  private excluded?: Set<string>;
   private generation = 0;
   private running = false;
   private again = false;
@@ -131,6 +147,7 @@ export class DesktopAutomation {
   configure(options: Automation = automationOff) {
     this.options = options;
     this.generation++;
+    this.retryAfter = 0;
     this.observed = '';
     this.notified = '';
     this.status = {
@@ -139,8 +156,9 @@ export class DesktopAutomation {
     };
     this.schedule();
   }
-  setArchived(keys: string[] | null) {
-    this.archived = keys ? new Set(keys) : undefined;
+  setRotationExclusions(keys: string[] | null) {
+    this.retryAfter = 0;
+    this.excluded = keys ? new Set(keys) : undefined;
     this.schedule();
   }
   async dismiss() {
@@ -171,6 +189,7 @@ export class DesktopAutomation {
     }, 180);
   }
   private report(state: State, alert = false) {
+    if (this.status.state !== state) logger.info(`Codex desktop automation: ${state}`);
     this.status.state = state;
     if (alert && this.notified !== state) {
       this.notified = state;
@@ -193,6 +212,10 @@ export class DesktopAutomation {
       this.status.needsReview = true;
       return this.report('review', true);
     }
+    if (log?.phase === 'waitingQuota') {
+      if (opts.autoSwitch) await this.resumeWhenAvailable(log, gen);
+      return;
+    }
     if (log && log.phase !== 'watch') return this.review(log);
     this.status.target = undefined;
     this.status.reason = undefined;
@@ -209,7 +232,7 @@ export class DesktopAutomation {
     const instance = link.index.scope.instance;
     const manual = owner(link).manual();
     const candidate =
-      opts.autoSwitch && this.archived ? nextAccount(this.archived, rows, Date.now()) : null;
+      opts.autoSwitch && this.excluded ? nextAccount(this.excluded, rows, Date.now()) : null;
     this.status.target = candidate?.account.id;
     this.status.reason = candidate?.reason;
     const safe = (record: Journal) =>
@@ -271,7 +294,7 @@ export class DesktopAutomation {
       return null;
     };
     if (!opts.autoSwitch) return this.report(interruptionBlock() ?? 'watching');
-    if (!this.archived) return this.report('checking');
+    if (!this.excluded) return this.report('checking');
     const now = Date.now();
     const window = quotaDecision(link.sample, now).window;
     if (
@@ -283,7 +306,7 @@ export class DesktopAutomation {
     )
       return this.report('noQuota');
     const period = criticalPeriod(link.sample, Date.now());
-    if (!candidate) return this.report('noTarget', !!period);
+    if (!candidate && !period) return this.report('noTarget');
     if (!period) {
       this.notified = '';
       return this.report('ready');
@@ -291,41 +314,28 @@ export class DesktopAutomation {
     // A temporary tool operation only affects rotation once a switch is due.
     const block = interruptionBlock();
     if (block) return this.report(block);
-    const last = z
-      .object({
-        user: z.string(),
-        period: z.tuple([z.string(), z.union([z.literal(300), z.literal(10080)]), z.number()]),
-      })
-      .nullable()
-      .parse(getLocalCodexSetting('desktop.lastAttempt', null, strict));
-    if ((last?.user === user && samePeriod(last.period, period)) || Date.now() < this.retryAfter)
-      return this.report('blocked');
+    // The journal prevents replay of an uncertain mutation. A prior attempt in
+    // the same quota window must not permanently disable a manually selected account.
+    if (Date.now() < this.retryAfter) return this.report('blocked');
     if (!current()) return;
+    let stage = 'account identity';
     return lock(async () => {
       check(current() && identity(link, active) && !(await readPendingCodexActivation()));
-      const target = await this.findTarget(rows, current);
+      stage = 'target quota';
+      const { target, uncertain } = await this.findTarget(await store.listAccounts(), current);
       if (!current()) return;
-      if (!target) {
-        this.status.target = undefined;
-        this.status.reason = undefined;
-        this.retryAfter = Date.now() + 60000;
-        return this.report('noTarget', true);
-      }
+      stage = 'source quota';
       const fresh = await verifyQuota(link, active);
+      check(current() && fresh && samePeriod(period, criticalPeriod(fresh, Date.now())));
+      if (!target && uncertain && readCodexQuota(fresh).state !== 'exhausted') {
+        this.retryAfter = Date.now() + 15000;
+        return this.report('blocked');
+      }
       const latest = await store.listAccounts();
-      const match = latest.find((a) => a.id === target.id);
-      check(
-        match &&
-          preferenceKey(match) === preferenceKey(target) &&
-          latest.some((a) => a.id === active.id && a.isActive),
-      );
-      check(
-        current() &&
-          fresh &&
-          samePeriod(period, criticalPeriod(fresh, Date.now())) &&
-          this.archived &&
-          !this.archived.has(preferenceKey(target)),
-      );
+      check(latest.some((a) => a.isActive && preferenceKey(a) === preferenceKey(active)));
+      if (target) check(latest.some((a) => preferenceKey(a) === preferenceKey(target)));
+      check(this.excluded && (!target || !this.excluded.has(preferenceKey(target))));
+      stage = 'process inventory';
       const blockers = await getExternalGlobalCodexRuntimeState();
       const [desktopPid, server] = instance.split('/').map(Number);
       const managed = owner(link);
@@ -341,33 +351,126 @@ export class DesktopAutomation {
                 /(?:^|\s)exec-server(?:\s|$)/.test(p.command)),
           ),
       );
+      stage = 'desktop ownership';
       check(current() && (await owner(link).exact()) && identity(link, active));
-      await this.rotate(link, active, target, gen, period);
+      stage = 'task capture';
+      await this.rotate(link, active, target, gen);
     }).catch(() => {
-      this.retryAfter = Date.now() + 60000;
+      logger.warn('Codex rotation deferred during ' + stage);
+      this.retryAfter = Date.now() + 10000;
       this.report('blocked', true);
     });
   }
   // Re-rank after a live check. A stale first choice must not prevent a
   // different eligible account from taking over.
-  private async findTarget(rows: CodexAccountRecord[], current: () => boolean) {
+  private async findTarget(rows: CodexAccountRecord[], current: () => boolean, parked = false) {
     const verified = new Set<string>();
-    let pool = rows;
-    while (current() && this.archived) {
-      const pick = nextAccount(this.archived, pool, Date.now());
-      if (!pick) return null;
-      const { account, reason } = pick;
-      this.status.target = account.id;
-      this.status.reason = reason;
-      if (verified.has(account.id)) return account;
+    let uncertain = false;
+    const source = rows.find((a) => a.isActive);
+    // Once closed, the original account can itself renew. Do not count a
+    // duplicate record for the same workspace as a different account.
+    let pool = rows
+      .filter((a) => a.isActive || a.accountId !== source?.accountId)
+      .map((a) => (parked && a.isActive ? { ...a, isActive: false } : a));
+    while (current() && this.excluded) {
+      const pick = nextAccount(this.excluded, pool, Date.now());
+      if (pick && verified.has(pick.account.id)) {
+        this.status.target = pick.account.id;
+        this.status.reason = pick.reason;
+        return { target: pick.account, uncertain };
+      }
+      // An expired reset timestamp is a reason to measure, not a fresh quota.
+      const account =
+        pick?.account ??
+        pool.find(
+          (a) =>
+            !a.isActive &&
+            !verified.has(a.id) &&
+            !this.excluded?.has(preferenceKey(a)) &&
+            a.snapshot?.session.state !== 'requires_login' &&
+            ['missing', 'stale'].includes(readCodexQuota(a.snapshot).state),
+        );
+      if (!account) break;
       const checked = await probe(account).catch(() => null);
       pool = pool.filter((row) => row.id !== account.id);
       if (checked) {
         verified.add(account.id);
         pool.push(checked);
-      }
+      } else uncertain = true;
     }
-    return null;
+    this.status.target = undefined;
+    this.status.reason = undefined;
+    return { target: null, uncertain };
+  }
+
+  // SharedDesktop continues discovery while closed. Its activity callback also
+  // wakes this wait after sleep, without keeping an auth lock or a server alive.
+  private park(log: Journal, retryMs: number) {
+    log.phase = 'waitingQuota';
+    delete log.transaction;
+    delete log.target;
+    save(log);
+    this.status.target = undefined;
+    this.status.reason = undefined;
+    this.retryAfter = Date.now() + retryMs;
+    this.report('waitingQuota', true);
+  }
+
+  private async resumeWhenAvailable(log: Journal, gen: number) {
+    this.report('waitingQuota');
+    if (!this.excluded || Date.now() < this.retryAfter) return;
+    const install = this.desktop.idleInstallation();
+    if (!install) {
+      if (this.desktop.connection()) return this.review(log);
+      return;
+    }
+    if (
+      log.launcher !== fingerprint(install.launcher) ||
+      log.tasks.some((t) => !t.safe || t.waiting || t.stage !== 'saved')
+    )
+      return this.review(log);
+    const current = () =>
+      this.generation === gen &&
+      this.options.autoSwitch &&
+      !!this.excluded &&
+      getQuitIntent() === 'none' &&
+      this.desktop.idleInstallation()?.launcher === install.launcher;
+    this.retryAfter = Date.now() + 10000;
+    await lock(async () => {
+      if (!current() || (await readPendingCodexActivation())) return;
+      const rows = await store.listAccounts();
+      const active = rows.find((a) => a.isActive);
+      if (
+        !active ||
+        fingerprint(preferenceKey(active)) !== log.source ||
+        !matchesActiveProfile(active)
+      )
+        return this.review(log);
+      const { target } = await this.findTarget(rows, current, true);
+      if (!target || !current()) return;
+      const authorized = () => this.authorized(gen, target);
+      const runtime = await getExternalGlobalCodexRuntimeState();
+      if (
+        runtime.inspectionFailed ||
+        runtime.isBusy ||
+        runtime.blockers.length ||
+        !current() ||
+        !authorized()
+      )
+        return;
+      check(matchesActiveProfile(active));
+      await this.finishSwitch(log, install, active, target, gen);
+    });
+  }
+
+  private authorized(gen: number, target: CodexAccountRecord | null) {
+    return (
+      gen === this.generation &&
+      this.options.autoSwitch &&
+      getQuitIntent() === 'none' &&
+      !!this.excluded &&
+      (!target || !this.excluded.has(preferenceKey(target)))
+    );
   }
   private async restore(link: Link, active: CodexAccountRecord, log: Journal, gen: number) {
     this.report('recovering');
@@ -387,22 +490,24 @@ export class DesktopAutomation {
       }
       save(null);
       this.observed = '';
+      this.retryAfter = 0;
       this.report('done', true);
     } catch {
+      logger.warn('Codex rotation could not verify task recovery');
       this.review(log);
     }
   }
-  private async open(target: CodexAccountRecord, previous: Link) {
-    const pid = await this.desktop.reopen(previous.install.launcher);
+  private async open(
+    target: CodexAccountRecord,
+    previous: Link['install'],
+    previousInstance: string,
+  ) {
+    const pid = await this.desktop.reopen(previous.launcher);
     check(pid);
     for (let i = 0; i < 60; i++) {
       await delay(500);
       const link = this.desktop.connection();
-      if (
-        !link ||
-        link.index.scope.instance === previous.index.scope.instance ||
-        !owner(link).identity()
-      )
+      if (!link || link.index.scope.instance === previousInstance || !owner(link).identity())
         continue;
       const active = await store.getActiveAccount();
       check(
@@ -410,7 +515,7 @@ export class DesktopAutomation {
           active &&
           preferenceKey(active) === preferenceKey(target) &&
           identity(link, active) &&
-          link.install.launcher === previous.install.launcher,
+          link.install.launcher === previous.launcher,
       );
       const fresh = await verifyQuota(link, active);
       check(fresh && quotaDecision(fresh, Date.now()).eligible);
@@ -421,33 +526,28 @@ export class DesktopAutomation {
   private async rotate(
     link: Link,
     active: CodexAccountRecord,
-    target: CodexAccountRecord,
+    target: CodexAccountRecord | null,
     gen: number,
-    period: NonNullable<ReturnType<typeof criticalPeriod>>,
   ) {
     const managed = owner(link);
     const release = managed.freeze();
     const log: Journal = {
       source: fingerprint(preferenceKey(active)),
-      target: fingerprint(preferenceKey(target)),
+      launcher: fingerprint(link.install.launcher),
       instance: link.index.scope.instance,
       manual: managed.manual(),
       at: Date.now(),
-      transaction: randomUUID(),
       phase: 'stopping',
       tasks: [],
     };
-    const authorized = () =>
-      gen === this.generation &&
-      this.options.autoSwitch &&
-      !!this.archived &&
-      !this.archived.has(preferenceKey(target));
+    const authorized = () => this.authorized(gen, target);
     const valid = () =>
+      Date.now() - log.at < 55000 &&
       authorized() &&
       this.desktop.connection()?.index === link.index &&
       managed.manual() === log.manual &&
       identity(link, active);
-    let switched = false;
+    let stage = 'task capture';
     try {
       this.report('switching');
       await link.index.sync();
@@ -459,8 +559,8 @@ export class DesktopAutomation {
       check(valid());
       if (log.tasks.some((t) => t.waiting)) return this.report('waiting');
       if (log.tasks.some((t) => !t.safe)) return this.report('unsafe');
-      setLocalCodexSetting('desktop.lastAttempt', { user: log.source, period }, strict);
       save(log);
+      stage = 'task interruption';
       for (const task of log.tasks) {
         const t = link.index.tasks.get(task.thread);
         check(
@@ -471,13 +571,20 @@ export class DesktopAutomation {
             t.turnId === task.turn &&
             t.operation === 'inProgress',
         );
-        await link.rpc.request('turn/interrupt', { threadId: task.thread, turnId: task.turn });
-        // The interrupt acknowledgement may arrive before an active command
-        // stops and its final state has been committed to thread history.
+        // A lost reply does not tell us whether the turn stopped. Never send a
+        // second interrupt. Retry only the authoritative, read-only confirmation.
+        await link.rpc
+          .request('turn/interrupt', { threadId: task.thread, turnId: task.turn })
+          .catch(() => logger.warn('Codex interrupt reply unavailable; verifying turn history'));
         let confirmed = false;
-        for (let attempt = 0; attempt < 12 && valid() && !t.waiting; attempt++) {
+        const deadline = Date.now() + 15000;
+        for (
+          let attempt = 0;
+          attempt < 30 && Date.now() < deadline && valid() && !t.waiting;
+          attempt++
+        ) {
           await delay(500);
-          if (await confirmInterruption(link.rpc, task)) {
+          if (await confirmInterruption(link.rpc, task).catch(() => false)) {
             confirmed = true;
             break;
           }
@@ -486,29 +593,72 @@ export class DesktopAutomation {
         save(log);
       }
       await link.index.sync();
+      stage = 'idle verification';
       const idle = () => valid() && link.index.complete && !activity(link).length;
+      // Status events can trail the confirmed turn history.
+      for (let i = 0; i < 10 && valid() && !idle(); i++) await delay(200);
       check(idle());
+      stage = 'desktop shutdown';
       await managed.stop(idle);
-      await waitForShutdown(authorized);
-      log.phase = 'switching';
-      save(log);
-      check(authorized());
-      const result = await CodexService.switchManagedAccount(
-        active.id,
-        target.id,
-        log.transaction!,
-      );
-      check(result.code === 'completed');
-      switched = true;
+      // The interrupted turns are confirmed and only our own desktop was stopped.
+      // A lingering helper or an empty pool can now be retried without interrupting again.
+      if (!target) return this.park(log, 10000);
+      try {
+        await waitForShutdown(authorized);
+      } catch {
+        logger.warn('Codex rotation waiting for process shutdown');
+        return this.park(log, 10000);
+      }
+    } catch {
+      logger.warn('Codex rotation stopped during ' + stage);
+      if (read()?.phase === 'stopping') this.review(log);
+      else throw Error('Desktop changed before interruption');
+      return;
+    } finally {
+      release();
+    }
+    await this.finishSwitch(log, link.install, active, target, gen);
+  }
+
+  private async finishSwitch(
+    log: Journal,
+    install: Link['install'],
+    active: CodexAccountRecord,
+    target: CodexAccountRecord,
+    gen: number,
+  ) {
+    const authorized = () => this.authorized(gen, target);
+    let switched = false;
+    try {
+      if (!authorized()) return this.park(log, 10000);
+      this.report('switching');
+      log.target = fingerprint(preferenceKey(target));
+      if (active.id !== target.id) {
+        log.phase = 'switching';
+        log.transaction = randomUUID();
+        save(log);
+        const result = await CodexService.switchManagedAccount(
+          active.id,
+          target.id,
+          log.transaction,
+        );
+        if (result.code === 'external_process' && !(await readPendingCodexActivation())) {
+          logger.warn('Codex rotation deferred by another process');
+          return this.park(log, 10000);
+        }
+        check(result.code === 'completed');
+        switched = true;
+      }
       const committed = await store.getActiveAccount();
       check(committed && preferenceKey(committed) === preferenceKey(target));
       log.phase = 'opening';
       save(log);
       check(authorized());
-      const opened = await this.open(target, link);
+      const opened = await this.open(target, install, log.instance);
       check(authorized());
       await this.restore(opened.link, opened.active, log, gen);
     } catch {
+      logger.warn('Codex rotation verification failed during ' + log.phase);
       this.review(log);
       // Keep the checkpoints for review. Never relaunch a depleted account.
       if (!switched || (await readPendingCodexActivation())) return;
@@ -523,7 +673,7 @@ export class DesktopAutomation {
           const pid = Number(wrong.index.scope.instance.split('/')[0]);
           if (
             !idle() ||
-            wrong.install.launcher !== link.install.launcher ||
+            wrong.install.launcher !== install.launcher ||
             this.desktop.recoveryConnection(pid)?.rpc !== wrong.rpc
           )
             return;
@@ -535,8 +685,10 @@ export class DesktopAutomation {
           } finally {
             unfreeze();
           }
-        } else if (!(await this.desktop.safeToRollback(link.install))) return;
+        } else if (!(await this.desktop.safeToRollback(install))) return;
         await waitForShutdown();
+        // An excluded account is never an automatic destination, even on rollback.
+        if (!this.authorized(gen, active)) return;
         const reversed = await CodexService.switchManagedAccount(
           target.id,
           active.id,
@@ -545,8 +697,6 @@ export class DesktopAutomation {
         if (reversed.code !== 'completed') return;
         this.report('rollback', true);
       }
-    } finally {
-      release();
     }
   }
 }

@@ -1105,6 +1105,7 @@ test('kişiselleştirme ve bildirim tercihleri uygulama yeniden başlatıldığ�
     await row.click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('button', { name: 'Favori', exact: true }).click();
+    await dialog.getByRole('switch', { name: 'Otomatik geçişten hariç tut' }).click();
     await dialog.getByLabel('Grup', { exact: true }).fill('Atölye');
     await dialog.getByLabel('Etiket', { exact: true }).fill('Video');
     await dialog.getByRole('radio', { name: 'Mor', exact: true }).check();
@@ -1184,7 +1185,9 @@ test('kişiselleştirme ve bildirim tercihleri uygulama yeniden başlatıldığ�
     const restored = page.locator('tbody tr');
     await expect(restored).toHaveCount(1);
     await expect(restored).toContainText('Codex 2');
+    await expect(restored).toContainText('Yalnızca elle');
     await restored.click();
+    await expect(page.getByRole('switch', { name: 'Otomatik geçişten hariç tut' })).toBeChecked();
     await expect(page.getByRole('textbox', { name: 'Not', exact: true })).toHaveValue('Hafta içi');
     await expect(page.getByRole('radio', { name: 'Mor' })).toBeChecked();
     await expect(page.getByRole('dialog').getByLabel('Grup', { exact: true })).toHaveValue(
@@ -1192,6 +1195,10 @@ test('kişiselleştirme ve bildirim tercihleri uygulama yeniden başlatıldığ�
     );
     await expect(page.getByLabel('Etiket', { exact: true })).toHaveValue('Video');
     expect(await notices(app)).toEqual([]);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /^Etkinleştir: Codex 2/i }).click();
+    await expect(page.getByTestId('active-account-strip')).toContainText('Codex 2');
+    await expect(page.getByTestId('active-account-strip')).toContainText('Yalnızca elle');
   } finally {
     await closeElectronApp(app);
   }

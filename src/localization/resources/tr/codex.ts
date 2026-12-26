@@ -1,6 +1,10 @@
 export const trCodex = {
   codex: {
     organize: {
+      exclude: 'Otomatik geçişten hariç tut',
+      excludeHelp:
+        'Bu hesabı elle seçebilirsiniz. Kota sınırına gelince otomatik geçiş diğer hesaplarla devam eder.',
+      manualOnly: 'Yalnızca elle',
       title: 'Kişiselleştirme',
       favorite: 'Favori',
       favorites: 'Favoriler',

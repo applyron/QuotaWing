@@ -41,7 +41,7 @@ export function startUpdateChecks(hidden: () => boolean, announce: (version: str
     }
     if (preference === 'off') return;
     if (preference === 'auto' && inTray() && (view.state === 'ready' || view.state === 'busy')) {
-      if (!blocked()) beginInstall(true);
+      if (!blocked(true)) beginInstall(true);
     } else if (Date.now() >= nextCheck) {
       controlUpdate('check');
     }
@@ -97,14 +97,13 @@ async function download(asset: Release, controller: AbortController) {
   }
 }
 
-function blocked() {
+function blocked(automatic: boolean) {
   const { active, waiting, automation, state } = sharedDesktop.summary();
   return (
     getQuitIntent() !== 'none' ||
     portableBackup.busy() ||
     getRemovalPreparationService().getStatus().state !== 'idle' ||
-    active > 0 ||
-    waiting > 0 ||
+    (automatic && (active > 0 || waiting > 0)) ||
     state === 'checking' ||
     state === 'starting' ||
     state === 'unverified' ||
@@ -144,7 +143,8 @@ async function install(asset: Release, file: string, automatic: boolean) {
   await runWithCodexAuthOperationLock(
     () =>
       runWithCodexSwitchLock(async () => {
-        const canInstall = () => !blocked() && (!automatic || (mode() === 'auto' && inTray()));
+        const canInstall = () =>
+          !blocked(automatic) && (!automatic || (mode() === 'auto' && inTray()));
         if ((await readPendingCodexActivation()) || !canInstall()) {
           view = { state: 'busy', version: asset.version };
           return;

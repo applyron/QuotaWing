@@ -44,10 +44,14 @@ export const systemHandler = os.router({
     .input(telegramAction)
     .output(telegramView)
     .handler(({ input }) => telegram.control(input)),
-  setArchivedAccounts: os
+  setRotationExclusions: os
     .input(accountKeys.nullable())
     .output(z.void())
-    .handler(({ input }) => sharedDesktop.automation?.setArchived(input)),
+    .handler(({ input }) => {
+      const automation = sharedDesktop.automation;
+      if (!automation && !__QUOTAWING_E2E_BUILD__) throw Error('AUTOMATION_NOT_READY');
+      automation?.setRotationExclusions(input);
+    }),
   dismissRecovery: os.output(z.void()).handler(async () => {
     await sharedDesktop.automation?.dismiss();
   }),

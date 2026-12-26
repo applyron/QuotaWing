@@ -1,6 +1,10 @@
 export const enCodex = {
   codex: {
     organize: {
+      exclude: 'Exclude from automatic switching',
+      excludeHelp:
+        'You can still select this account manually. At the quota threshold, switching continues with other accounts.',
+      manualOnly: 'Manual only',
       title: 'Personalization',
       favorite: 'Favorite',
       favorites: 'Favorites',

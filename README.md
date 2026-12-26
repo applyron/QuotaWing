@@ -24,7 +24,7 @@ _Screenshots use sample accounts. Select an image to see it at full size._
 
 Open [Releases](https://github.com/applyron/QuotaWing/releases/latest). Download the package for your system and its matching SHA256SUMS file. Check the hash before installing. These builds are unsigned.
 
-**Settings → Advanced → Updates** defaults to desktop notifications. QuotaWing checks GitHub for a stable release at startup and every six hours without sending account or project data. Choose **Manual only** to stop scheduled checks or **Install automatically** to download and verify the package against GitHub’s SHA-256 digest. Automatic installation waits for the tray and for tracked tasks and approvals to finish. Windows runs the per-user installer silently. Linux ZIP installations need a dedicated user-owned folder and `bsdtar` or `unzip`. The previous folder is kept alongside it. DEB updates open the system installer for approval.
+**Settings → Advanced → Updates** defaults to desktop notifications. QuotaWing checks GitHub for a stable release at startup and every six hours without sending account or project data. Choose **Manual only** to stop scheduled checks or **Install automatically** to download and verify the package against GitHub’s SHA-256 digest. Automatic installation waits for the tray and for tracked tasks and approvals to finish. Manual installation can proceed during active tasks. Windows runs the per-user installer silently. Linux ZIP installations need a dedicated user-owned folder and `bsdtar` or `unzip`. The previous folder is kept alongside it. DEB updates open the system installer for approval.
 
 | Platform    | Package | How to install                                                                                                                                                          |
 | ----------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -50,7 +50,9 @@ The **orange area of the tray icon** tracks the remaining five-hour quota, or th
 
 **Automatic switching** and **same-account recovery** are separate and off by default. When enabled, switching watches for 5% or less remaining in the five-hour window, or the weekly window on confirmed weekly-only plans. It needs fresh data and a verified, non-archived candidate with more than 10% left in each applicable window. Unknown quotas, pending approvals and unsafe states can prevent a switch.
 
-If ChatGPT closes and the switch fails, QuotaWing keeps the task checkpoints and does not reopen the previous account. Check the account and interrupted tasks before clearing the recovery record in Settings → General.
+In **Accounts**, open the account details, enable **Exclude from automatic switching** and choose **Save details**. The account stays visible and can be selected manually. At the threshold, switching continues with other eligible accounts.
+
+An exhausted weekly quota also triggers switching. If no account qualifies at the threshold, QuotaWing saves resumable tasks, closes the managed ChatGPT and Codex session and checks quotas while it remains open. The original account can qualify again after a reset. The wait survives a QuotaWing restart. If account or task identity cannot be verified, automatic recovery stops. Check the account and interrupted tasks before clearing the recovery record in Settings → General.
 
 > [!WARNING]
 > Switching can interrupt a running command, reopen ChatGPT and try to resume work on a different account, including another team. All connected projects are in scope. Task history may cross workspace boundaries. Check unfinished commands for side effects before retrying. Recovery and uninterrupted execution are not guaranteed.
