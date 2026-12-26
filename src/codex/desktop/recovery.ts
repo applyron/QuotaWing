@@ -195,6 +195,7 @@ export async function recoverTask(
   valid: Guard,
   persist: () => void,
   wait: (ms: number) => Promise<void> = delay,
+  continued?: (next: string) => void,
 ) {
   const mark = (stage: Checkpoint['stage']) => {
     record.stage = stage;
@@ -222,8 +223,19 @@ export async function recoverTask(
       return 'review' as const;
     }
     // A naturally completed turn can clear its goal before we observe it.
-    if (turn.status === 'completed' || (turn.id !== record.turn && turn.status === 'inProgress'))
+    if (turn.status === 'completed' || (turn.id !== record.turn && turn.status === 'inProgress')) {
+      // Only a goal we activated can transfer a subscription. Opening a
+      // different user turn in this conversation must not redirect its output.
+      if (
+        record.stage === 'activated' &&
+        record.goal &&
+        record.goal === data.goal &&
+        turn.id !== record.turn &&
+        !turn.items?.some((item) => item.type === 'userMessage')
+      )
+        continued?.(turn.id);
       return 'natural' as const;
+    }
     if (
       data.goal !== record.goal ||
       turn.id !== record.turn ||
@@ -280,5 +292,6 @@ export async function recoverTask(
   });
   const result = z.object({ turn: z.object({ id: z.string().min(1) }) }).parse(answer);
   if (result.turn.id === record.turn) throw Error('No new turn');
+  if (valid()) continued?.(result.turn.id);
   return record.stage;
 }

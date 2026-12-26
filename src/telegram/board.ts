@@ -1,4 +1,7 @@
 import { randomBytes } from 'node:crypto';
+import { menu, menuAction } from './menu';
+import { accountPage } from './accounts';
+import { Sessions, registered, sessionState, type Follow } from './sessions';
 import { logger } from '../utils/logger';
 import {
   cardMessage,
@@ -36,6 +39,7 @@ type Context = {
   current: () => boolean;
   prefs: TelegramPrefs;
   receipts: Receipt[];
+  follows?: Follow[];
   save: () => void;
   text: () => TelegramText;
   failed?: () => void;
@@ -52,7 +56,50 @@ export class Board {
   private nextFlush = 0;
   private sending = new Set<string>();
   private retries = new Map<string, { after: number; delay: number }>();
-  constructor(private ctx: Context) {}
+  private sessions: Sessions;
+  constructor(private ctx: Context) {
+    this.sessions = new Sessions({
+      bot: ctx.bot,
+      owner: ctx.owner,
+      enabled: () => ctx.prefs.details && ctx.prefs.status,
+      current: ctx.current,
+      words: ctx.text,
+      follows: ctx.follows ?? [],
+      save: ctx.save,
+      send: (message, reply) => this.send(message, reply),
+      verify: (link) => this.verified(link),
+      write: (task, action) => this.withTask(task, action, true),
+      requests: (task, current) => this.requests(task, current, true),
+    });
+  }
+  private async withTask(
+    task: DesktopTask,
+    action: (rpc: Link['rpc'], valid: () => boolean) => Promise<boolean>,
+    allowHeld = false,
+  ) {
+    const options = { acquireTimeoutMs: 3000 };
+    return runWithCodexAuthOperationLock(
+      () =>
+        runWithCodexSwitchLock(async () => {
+          const link = sharedDesktop.connection();
+          if (!link) return false;
+          const scope = await this.verified(link);
+          const valid = () =>
+            !!scope?.current() &&
+            (allowHeld ? registered(task, link) : link.index.tasks.get(task.threadId) === task);
+          if (!valid()) return false;
+          const now = await readScope(link.rpc, link.index.scope.instance);
+          if (
+            !valid() ||
+            now?.account !== task.scope.account ||
+            now.workspace !== task.scope.workspace
+          )
+            return false;
+          return action(link.rpc, valid);
+        }, options),
+      options,
+    );
+  }
   private get words() {
     return this.ctx.text();
   }
@@ -90,7 +137,7 @@ export class Board {
     const c = this.ctx;
     this.cards.delete(message);
     try {
-      await c.api.closeMessage(c.owner, message, content);
+      await c.api.editMessage(c.owner, message, content);
     } catch (error) {
       // Some clients' standalone ForceReply messages cannot be edited.
       if (
@@ -356,13 +403,15 @@ export class Board {
           } else if (
             t.operation === 'completed' &&
             !t.waiting &&
-            (op !== 'completed' || last.split('/')[0] !== t.turnId)
+            (op !== 'completed' || last.split('/')[0] !== t.turnId) &&
+            !this.sessions.following(t, user.user)
           )
             this.event('done', t);
         }
         await this.requests(t, user.current);
       }
     }
+    if (user && link && user.current()) await this.sessions.tick(link, user.current, user.user);
     if (!this.backlog.length) return;
     if (this.ctx.prefs.group && !this.nextFlush) {
       this.nextFlush = Date.now() + 2500;
@@ -374,6 +423,29 @@ export class Board {
     await this.send(summary(batch));
     this.backlog.splice(0, batch.length);
   }
+  private accountMessage?: { id: number; digest: string };
+  private async accounts(page: number, parent?: number) {
+    if (!this.ctx.prefs.status || !this.ctx.prefs.details)
+      return this.send(styled(this.words.accountsOff));
+    const rows = await CodexAccountStore.listAccounts().catch(() => undefined);
+    if (!this.ctx.current()) return;
+    if (!rows) return this.send(styled(this.words.accountsError));
+    const content = accountPage(rows, page, this.words);
+    const digest = fingerprint(content);
+    // Only edit our own most recent account list. Old buttons can open a
+    // new list after a restart but can never overwrite an approval or a result.
+    if (parent && this.accountMessage?.id === parent) {
+      if (digest === this.accountMessage.digest) return;
+      try {
+        await this.ctx.api.editMessage(this.ctx.owner, parent, content);
+        this.accountMessage = { id: parent, digest };
+        return;
+      } catch (error) {
+        if (!(error instanceof TelegramFault) || error.kind !== 'rejected') throw error;
+      }
+    }
+    this.accountMessage = { id: await this.send(content), digest };
+  }
   private async status() {
     if (!this.ctx.prefs.status || Date.now() - this.lastStatus < 5000) return;
     this.lastStatus = Date.now();
@@ -383,20 +455,7 @@ export class Board {
     const lines: Message[] = [];
     for (const t of link.index.tasks.values()) {
       if (!scope.current()) continue;
-      const phase = t.summary().phase;
-      const state = (
-        {
-          question: 'question',
-          approval: 'approval',
-          both: 'waiting',
-          running: 'active',
-          paused: 'paused',
-          failed: 'error',
-          complete: 'done',
-          idle: 'idle',
-        } as const
-      )[phase];
-      lines.push(join(' · ', styled(this.words[state]), this.label(t)));
+      lines.push(join(' · ', styled(sessionState(t, this.words)), this.label(t)));
       if (lines.length === 10) {
         if (!scope.current()) return;
         await this.send(summary(lines, this.words.status));
@@ -416,6 +475,7 @@ export class Board {
   async handle(u: Update) {
     const c = this.ctx;
     if (!c.current() || privateSender(u) !== c.owner || this.processing) return;
+    const action = menuAction(u, c.bot);
     const callback = u.callback_query;
     const target = callback?.message ?? u.message?.reply_to_message;
     const card = target && this.cards.get(target.message_id);
@@ -426,19 +486,34 @@ export class Board {
       void c.api
         .call('answerCallbackQuery', {
           callback_query_id: callback.id,
-          ...(!refresh &&
+          ...(!action &&
+            !refresh &&
+            !callback.data?.startsWith('ot.') &&
             (!value || !card || !stillCurrent(card.offer, Date.now())) && {
               text: this.words.closed,
             }),
         })
         .catch(() => {});
-    if (
-      refresh ||
-      (u.message?.text === '/status' &&
-        !u.message.reply_to_message &&
-        Math.abs(Date.now() - u.message.date * 1000) < 60000)
-    ) {
-      await this.status();
+    if (action?.type === 'menu') {
+      await this.send(menu(this.words));
+      return;
+    }
+    if (action?.type === 'hesaplar') {
+      await this.accounts(action.page, callback?.message?.message_id);
+      return;
+    }
+    if (refresh || action?.type === 'status') {
+      if (c.prefs.status) await this.status();
+      else await this.send(styled(this.words.statusOff));
+      return;
+    }
+    if (action?.type === 'oturumlar' || this.sessions.matches(u)) {
+      this.processing = true;
+      try {
+        await this.sessions.handle(u, action?.type === 'oturumlar');
+      } finally {
+        this.processing = false;
+      }
       return;
     }
     if (!card || !value) {
@@ -466,27 +541,10 @@ export class Board {
       const answers = [...card.answers, value];
       const more =
         o.prompt && 'questions' in o.prompt && answers.length < o.prompt.questions.length;
-      const verified = await runWithCodexAuthOperationLock(
-        () =>
-          runWithCodexSwitchLock(
-            async () => {
-              const scope = await this.verified(link);
-              const valid = () =>
-                !!scope?.current() && link.index.tasks.get(o.task.threadId) === o.task;
-              if (!valid()) return false;
-              const now = await readScope(link.rpc, link.index.scope.instance);
-              if (
-                !valid() ||
-                now?.account !== o.task.scope.account ||
-                now.workspace !== o.task.scope.workspace ||
-                !stillCurrent(o, Date.now())
-              )
-                return false;
-              return more || deliver(link.rpc, o, answers, valid);
-            },
-            { acquireTimeoutMs: 3000 },
-          ),
-        { acquireTimeoutMs: 3000 },
+      const verified = await this.withTask(
+        o.task,
+        async (rpc, valid) =>
+          stillCurrent(o, Date.now()) && (more || deliver(rpc, o, answers, valid)),
       );
       if (verified) {
         if (more) {

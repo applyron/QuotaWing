@@ -237,6 +237,14 @@ export class DesktopAutomation {
   // Retain the project label in memory only. A restart leaves a generic
   // reminder, even while the managed desktop is closed for quota renewal.
   private labels = new Map<string, string>();
+  parkedSessions() {
+    const log = read();
+    if (log?.phase !== 'waitingQuota') return [];
+    return log.tasks.map((t) => this.labels.get(t.project));
+  }
+  heldSessions() {
+    return this.reminders().filter((mark) => mark.decision);
+  }
   decisionNotices() {
     return this.reminders().flatMap((mark) =>
       mark.decision
@@ -647,6 +655,25 @@ export class DesktopAutomation {
       (!target || !this.excluded.has(preferenceKey(target)))
     );
   }
+  recoveringTurn(thread: string, turn: string) {
+    if (!this.options.autoSwitch && !this.options.recoverOnRestart) return false;
+    const log = read();
+    if (
+      log &&
+      log.phase !== 'review' &&
+      log.phase !== 'watch' &&
+      log.tasks.some((t) => t.thread === thread && t.turn === turn)
+    )
+      return true;
+    const live = this.desktop.connection()?.index.tasks.get(thread);
+    return !!(
+      this.options.autoSwitch &&
+      live?.turnId === turn &&
+      live.quotaFailure &&
+      !this.reminders().some((mark) => mark.thread === thread && mark.turn === turn) &&
+      !['blocked', 'review', 'unavailable'].includes(this.status.state)
+    );
+  }
   private async restore(link: Link, active: CodexAccountRecord, log: Journal, gen: number) {
     this.report('recovering');
     log.phase = 'resuming';
@@ -661,7 +688,28 @@ export class DesktopAutomation {
       let needsReview = false;
       for (const task of log.tasks) {
         check(valid() && !(await readPendingCodexActivation()));
-        const state = await recoverTask(link.rpc, task, valid, () => save(log));
+        const state = await recoverTask(
+          link.rpc,
+          task,
+          valid,
+          () => save(log),
+          undefined,
+          (next) => {
+            if (!valid()) return;
+            try {
+              this.desktop.onRecovered?.({
+                thread: task.thread,
+                project: task.project,
+                turn: task.turn,
+                next,
+                source: log.source,
+                target: fingerprint(preferenceKey(active)),
+              });
+            } catch {
+              logger.warn('Could not transfer a task notification');
+            }
+          },
+        );
         if (state === 'review') {
           if (task.waiting && valid()) this.remind([task]);
           else needsReview = true;
@@ -824,6 +872,13 @@ export class DesktopAutomation {
       for (let i = 0; i < 10 && valid() && !idle(); i++) await delay(200);
       check(idle());
       const denied = log.tasks.some((t) => t.quotaFailure);
+      if (!target) {
+        for (const task of log.tasks) {
+          const live = link.index.tasks.get(task.thread);
+          if (live && fingerprint(live.cwd) === task.project)
+            this.labels.set(task.project, live.summary().project);
+        }
+      }
       this.rememberIdleQuestions(link);
       this.remind(log.tasks.filter((t) => t.waiting || !t.safe));
       log.tasks = log.tasks.filter((t) => !t.waiting && t.safe);

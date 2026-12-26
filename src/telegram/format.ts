@@ -44,7 +44,7 @@ export function fits(message: Message) {
 }
 
 // Keep controls on the last part. Rebase spans when splitting inside a long command.
-export function messageParts(message: Message) {
+export function messageParts(message: Message, chars = maxText, spansLimit = maxSpans) {
   const { text, entities } = message;
   const parts: Message[] = message.context ? messageParts(message.context) : [];
   let start = 0;
@@ -52,8 +52,8 @@ export function messageParts(message: Message) {
   while (start < text.length) {
     let end = Math.min(
       text.length,
-      start + maxText,
-      entities[first + maxSpans]?.offset ?? Infinity,
+      start + chars,
+      entities[first + spansLimit]?.offset ?? Infinity,
     );
     if (end < text.length) {
       const line = text.lastIndexOf('\n', end - 1);

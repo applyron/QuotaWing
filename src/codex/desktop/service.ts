@@ -18,6 +18,14 @@ import { findEndpoint, launchDesktop, prepareRelay } from './launch';
 import { DesktopConnection, SessionIndex, readScope } from './session';
 import type { AutomationStatus, DesktopState } from '../../types/desktop';
 
+export type RecoveredTurn = {
+  thread: string;
+  project: string;
+  turn: string;
+  next: string;
+  source: string;
+  target: string;
+};
 export class SharedDesktop {
   private readonly quota = new DesktopQuota((...args) => this.onQuota(...args));
   onQuota: QuotaSink = async () => {};
@@ -124,6 +132,7 @@ export class SharedDesktop {
   automation?: import('./automation').DesktopAutomation;
   automationStatus?: () => AutomationStatus;
   onActivity?: () => void;
+  onRecovered?: (change: RecoveredTurn) => void;
   connection() {
     if (this.state !== 'connected' || !this.index || !this.socket || !this.installation)
       return null;

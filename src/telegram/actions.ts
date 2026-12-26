@@ -1,3 +1,4 @@
+import { reserved } from './menu';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
@@ -98,7 +99,7 @@ export function answer(card: Card, u: Update, bot: number) {
   const text = msg.text?.trim();
   if (
     !text ||
-    /^\/(?:start|status)(?:@\w+)?(?:\s|$)/i.test(text) ||
+    reserved.test(text) ||
     Array.from(text).some((c) => c.charCodeAt(0) < 32 && c !== '\n' && c !== '\t')
   )
     return;

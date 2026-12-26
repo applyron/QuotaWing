@@ -15,8 +15,11 @@ import {
   type TelegramAction,
 } from '../types/telegram';
 import { BotApi, botToken, privateSender, TelegramFault, update } from './api';
+import { installMenu, menu } from './menu';
 import { notification } from './messages';
 import { Board } from './board';
+import { followSchema } from './sessions';
+import type { RecoveredTurn } from '../codex/desktop/service';
 import { tr, en } from './text';
 
 const record = z.object({
@@ -26,6 +29,7 @@ const record = z.object({
   enabled: z.boolean(),
   prefs: z.object(telegramPrefs.shape),
   offset: z.int(),
+  follows: z.array(followSchema).default([]),
   receipts: z.array(z.object({ key: z.string(), message: z.int(), at: z.number() })),
 });
 const empty = () => ({
@@ -35,6 +39,7 @@ const empty = () => ({
   enabled: false,
   prefs: initialTelegram,
   offset: 0,
+  follows: [],
   receipts: [],
 });
 const account = () => 'TelegramBot-' + fingerprint(os.homedir()).slice(0, 24);
@@ -67,6 +72,7 @@ class Telegram {
   private busy = false;
   private initialized = false;
   private timer?: NodeJS.Timeout;
+  private menuRetry?: NodeJS.Timeout;
   private expiry?: NodeJS.Timeout;
   private reconnect?: NodeJS.Timeout;
   private retrySeconds = 2;
@@ -87,6 +93,7 @@ class Telegram {
   }
   private cancel() {
     clearTimeout(this.timer);
+    clearTimeout(this.menuRetry);
     clearTimeout(this.reconnect);
     clearTimeout(this.expiry);
     this.api?.stop();
@@ -103,6 +110,7 @@ class Telegram {
     const d = this.data;
     this.cancel();
     d.enabled = false;
+    d.follows.length = 0;
     this.save();
     this.state = 'off';
     if (prior && d.owner && d.receipts.some((r) => r.message)) {
@@ -119,6 +127,24 @@ class Telegram {
     const entry = secret.parse(JSON.parse((await store.getPassword(service, account())) ?? 'null'));
     if (entry.owner !== this.data.owner) throw Error('vault');
     return new BotApi(entry.token);
+  }
+  recovered(change: RecoveredTurn) {
+    this.read();
+    const d = this.data;
+    if (!d.enabled || !d.prefs.status || !d.prefs.details) return;
+    const watch = d.follows.find(
+      (w) =>
+        w.account === change.source &&
+        w.thread === change.thread &&
+        w.turn === change.turn &&
+        w.project === change.project &&
+        !w.sent,
+    );
+    if (!watch) return;
+    watch.account = change.target;
+    watch.turn = change.next;
+    delete watch.digest;
+    this.save();
   }
   private privateMode = false;
   privacy(enabled: boolean) {
@@ -141,6 +167,7 @@ class Telegram {
         this.api === api && this.board === board && d.enabled && prefs === d.prefs && !this.closing,
       prefs: deliveryPreferences(prefs, masked),
       receipts: d.receipts,
+      follows: d.follows,
       save: () => {
         if (this.data === d) this.save();
       },
@@ -150,6 +177,18 @@ class Telegram {
       text: words,
     });
     return board;
+  }
+  // Register only in the paired chat. A Telegram menu outage must never
+  // delay polling, pending decisions, or the delivery of final answers.
+  private registerMenu(api: BotApi, retrySeconds = 5) {
+    if (this.api !== api || !this.data.owner || !this.data.enabled) return;
+    void installMenu(api, this.data.owner, words()).catch((error) => {
+      if (this.api !== api || !(error instanceof TelegramFault) || error.kind !== 'network') return;
+      this.menuRetry = setTimeout(
+        () => this.registerMenu(api, Math.min(300, retrySeconds * 2)),
+        1000 * Math.max(retrySeconds, error.retry),
+      );
+    });
   }
   private async activate(api: BotApi) {
     this.api = api;
@@ -165,6 +204,7 @@ class Telegram {
     } else {
       this.state = 'connected';
       this.board = this.createBoard(api);
+      this.registerMenu(api);
       await this.board.clean();
       this.scan(api);
     }
@@ -227,7 +267,12 @@ class Telegram {
             this.state = 'connected';
             this.board = this.createBoard(api);
             this.scan(api);
-            await api.send(owner, notification('paired', words()), true);
+            this.registerMenu(api);
+            await api.send(
+              owner,
+              { ...notification('paired', words()), buttons: menu(words()).buttons },
+              true,
+            );
           } else await this.board?.handle(u);
         }
       } catch (e) {
@@ -318,6 +363,7 @@ class Telegram {
         // Keep the single long poll alive. Replacing preferences invalidates all
         // outstanding actions, including any waiting on an account lock.
         d.prefs = action.prefs;
+        if (!d.prefs.status || !d.prefs.details) d.follows.length = 0;
         this.save();
         if (this.api) {
           this.board = this.createBoard(this.api);

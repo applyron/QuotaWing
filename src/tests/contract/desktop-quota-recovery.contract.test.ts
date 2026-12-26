@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
@@ -7,6 +7,10 @@ import path from 'node:path';
 import { resolveCodexExecutable } from './codexExecutable';
 import { serverEndpoint } from '../../codex/desktop/linux';
 import { DesktopConnection } from '../../codex/desktop/session';
+import { Sessions, type Follow } from '../../telegram/sessions';
+import { tr } from '../../telegram/text';
+import type { Message } from '../../telegram/format';
+import { sharedDesktop } from '../../codex/desktop/service';
 import { DesktopTask } from '../../codex/desktop/tasks';
 import {
   captureTask,
@@ -17,28 +21,39 @@ import {
 
 it
   .runIf(process.platform === 'linux' && process.env.QUOTAWING_SKIP_CODEX_CONTRACT !== '1')
-  .each(['quota', 'approval'])(
+  .each(['quota', 'approval', 'telegram', 'steer'])(
   'handles %s on an isolated Codex app-server without replaying decisions',
   async (mode) => {
     const root = process.env.QUOTAWING_TEST_HOME!;
     const home = path.join(root, '.codex');
     const cli = resolveCodexExecutable();
     let requests = 0;
-    const provider = createServer((req, res) => {
+    const telegram = mode === 'telegram' || mode === 'steer';
+    const firstResponse = Promise.withResolvers<void>();
+    const provider = createServer(async (req, res) => {
       req.resume();
       if (!req.url?.endsWith('/responses')) {
         res.writeHead(404).end();
         return;
       }
       // Hold the second request open so the real server can report the resumed turn.
-      if (++requests !== 1) return;
-      if (mode === 'approval') {
-        const item = {
-          type: 'function_call',
-          call_id: 'test-call',
-          name: 'exec_command',
-          arguments: JSON.stringify({ cmd: 'echo test > approval-marker' }),
-        };
+      if (++requests !== 1 && !telegram) return;
+      if (mode === 'steer' && requests === 1) await firstResponse.promise;
+      if (mode === 'approval' || telegram) {
+        const item = telegram
+          ? {
+              type: 'message',
+              id: 'msg' + requests,
+              role: 'assistant',
+              phase: 'final_answer',
+              content: [{ type: 'output_text', text: 'Final ' + requests }],
+            }
+          : {
+              type: 'function_call',
+              call_id: 'test-call',
+              name: 'exec_command',
+              arguments: JSON.stringify({ cmd: 'echo test > approval-marker' }),
+            };
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         for (const event of [
           { type: 'response.created', response: { id: 'r1' } },
@@ -125,6 +140,90 @@ request_max_retries=0
       }
     }
     try {
+      if (telegram) {
+        await run('telegram', async (rpc) => {
+          const { thread } = (await rpc.request('thread/start', { cwd: root })) as {
+            thread: { id: string; cwd: string; status: { type: 'idle' } };
+          };
+          const scope = { instance: 'local', account: 'test', workspace: 'test' };
+          task = new DesktopTask(scope, thread);
+          await rpc.request('turn/start', {
+            threadId: thread.id,
+            input: [{ type: 'text', text: 'hello' }],
+          });
+          if (mode === 'steer') {
+            await expect.poll(() => requests).toBe(1);
+            expect(task.operation).toBe('inProgress');
+          } else await expect.poll(() => task?.operation).toBe('completed');
+          const link = {
+            rpc,
+            index: { scope, tasks: new Map([[thread.id, task]]) },
+          } as unknown as NonNullable<ReturnType<typeof sharedDesktop.connection>>;
+          const connection = vi.spyOn(sharedDesktop, 'connection').mockReturnValue(link);
+          try {
+            const replies: Message[] = [];
+            const follows: Follow[] = [];
+            const current = () => true;
+            const sessions = new Sessions({
+              bot: 30,
+              owner: 20,
+              current,
+              enabled: current,
+              words: () => tr,
+              follows,
+              save: () => {},
+              send: async (m) => replies.push(m),
+              verify: async () => ({ current, user: 'test' }),
+              write: (_t, action) => action(rpc, current),
+              requests: async () => {},
+            });
+            const chat = { type: 'private', id: 20 },
+              from = { id: 20, is_bot: false },
+              date = Math.floor(Date.now() / 1000);
+            const target = (message_id: number) => ({
+              message_id,
+              chat,
+              from: { id: 30, is_bot: true },
+            });
+            await sessions.handle({
+              update_id: 1,
+              message: { message_id: 4, chat, from, date, text: '/oturumlar' },
+            });
+            expect(replies[0].text).toContain(tr.sessions);
+            await sessions.handle({
+              update_id: 2,
+              callback_query: {
+                id: 'cb',
+                from,
+                message: target(1),
+                data: replies[0].buttons![0].callback_data,
+              },
+            });
+            await sessions.handle({
+              update_id: 3,
+              message: {
+                message_id: 5,
+                chat,
+                from,
+                date,
+                text: 'second',
+                reply_to_message: target(2),
+              },
+            });
+            firstResponse.resolve();
+            expect(replies[2].text).toContain(tr.queued);
+            await expect.poll(() => starts).toBe(mode === 'steer' ? 1 : 2);
+            await expect.poll(() => task?.operation).toBe('completed');
+            await sessions.tick(link, current, 'test');
+            expect(replies[3].text).toContain('Final 2');
+            expect(follows).toHaveLength(0);
+          } finally {
+            firstResponse.resolve();
+            connection.mockRestore();
+          }
+        });
+        return;
+      }
       if (mode === 'approval') {
         await run('approval', async (rpc) => {
           const { thread } = (await rpc.request('thread/start', {

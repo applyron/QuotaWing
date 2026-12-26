@@ -71,6 +71,14 @@ Telegram is disconnected by default. Each alert starts with a status icon and a 
 
 Use the buttons below each message to choose an option or make a decision. Long options and options with descriptions are numbered. Once sent, the receipt shows a short question excerpt and your button selection. The bot never echoes a typed reply. For questions that accept text, use **Reply** on that message. If status queries are enabled, tap **Refresh pending requests** or send `/status` to renew expired controls for requests still awaiting a response. Resuming paused goals is a separate setting. Replies and one-time decisions can affect real tasks across **all** connected accounts and projects.
 
+**Command menu.** In the paired private chat, use **Menu** to select `/status`, `/oturumlar` or `/hesaplar`. If the button is missing, send `/menu` or `/start`.
+
+**Accounts and quotas.** With privacy mode off and status queries and detailed replies enabled, `/hesaplar` lists saved account names, email addresses, plans and remaining five-hour and weekly quotas. The active account comes first. Browse ten accounts per page. **Reload** reads the latest QuotaWing measurements, even while Codex is closed. Old measurements show **Outdated** and missing limits show **No data**.
+
+**Send a session message.** Enable status queries and detailed replies in Telegram settings. With privacy mode off, send `/oturumlar` in your paired private chat. Select a project and conversation. Selecting an active session subscribes you to its final answer. To send an instruction, use **Reply** on the selection prompt within five minutes. Select again for each new message.
+
+Your message steers the current turn or starts a turn in an idle conversation. Conversations set aside during a switch are listed when their latest turn can be verified. Use the original approval controls for commands, permissions and file changes. While Codex is closed waiting for quota, the list is read-only. The bot sends only the followed turn’s final text, which may contain sensitive information. Each message includes the project and available conversation title. Long answers arrive in numbered parts. If delivery stops, the bot retries from the first part Telegram has not confirmed. Disconnecting or disabling status queries or details clears subscriptions.
+
 [Bot chats](https://core.telegram.org/bots/faq) are not end-to-end encrypted. Protect your Telegram account and never share bot tokens or pairing codes. **Disconnect** stops polling. **Delete data** removes the local token and preferences. If exposed, revoke the token through [BotFather](https://t.me/BotFather). Remove earlier messages separately in Telegram.
 
 ## Privacy and recovery

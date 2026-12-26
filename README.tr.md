@@ -71,6 +71,14 @@ Başlangıçta Telegram bağlantısı kapalıdır. Bildirim başlığında durum
 
 Seçim ve onay için mesajın altındaki düğmeleri kullanın. Uzun veya açıklamalı seçenekler numaralıdır. Yanıt iletildiğinde kısa bir soru alıntısı ve düğmeyle seçtiğiniz cevap görünür. Bot yazılı yanıtınızı tekrarlamaz. Yazılı yanıt kabul eden sorularda ilgili mesaja **Yanıtla** ile cevap verin. Durum sorgusu açıksa **Bekleyenleri yenile** düğmesi veya `/status` ile süresi dolmuş ancak hâlâ bekleyen istekleri yenileyebilirsiniz. Duraklatılmış hedefleri sürdürme seçeneği ayrıca açılır. Yanıtlar ve tek seferlik onaylar **tüm bağlı hesap ve projelerdeki** gerçek işleri etkileyebilir.
 
+**Komut menüsü.** Eşleştirilmiş özel sohbette **Menü** düğmesinden `/status`, `/oturumlar` veya `/hesaplar` komutunu seçin. Düğme görünmüyorsa `/menu` veya `/start` yazın.
+
+**Hesaplar ve kotalar.** Gizlilik modu kapalı, durum sorgusu ve ayrıntılı yanıtlar açıkken `/hesaplar` ile kayıtlı hesapların adını, e-posta adresini, planını ve kalan 5 saatlik ve haftalık kotalarını görün. Etkin hesap başta yer alır. Listeyi onar hesaplık sayfalar halinde gezebilirsiniz. **Yenile** QuotaWing’in son ölçümlerini tekrar okur. Codex kapalıyken de çalışır. Eski ölçümler **Güncel değil**, bildirilmeyen kotalar **Veri yok** olarak gösterilir.
+
+**Oturuma mesaj gönderme.** Telegram ayarlarında durum sorgusunu ve ayrıntılı yanıtları açın. Gizlilik modu kapalıyken eşleştirdiğiniz özel sohbette `/oturumlar` yazın. Proje ve konuşma başlığından oturumu seçin. Çalışan bir oturumu seçtiğinizde o turun final yanıtı otomatik gelir. Komut göndermek için botun seçim mesajını beş dakika içinde **Yanıtla** ile yanıtlayın. Her yeni mesaj için oturumu yeniden seçin.
+
+Mesaj etkin tura eklenir veya boşta olan konuşmada yeni tur başlatır. QuotaWing’in geçişte ayırdığı konuşmalar da son turları doğrulanırsa listelenir. Komut, izin ve dosya onayları kendi düğmeleriyle verilir. Kota beklerken Codex kapalıysa liste salt okunurdur. Bot yalnızca takip ettiğiniz turun final metnini gönderir. Bu metin özel bilgiler içerebilir. Her bölümde proje adı ve varsa konuşma başlığı yer alır. Uzun yanıtlar numaralı parçalar halinde gelir. Gönderim kesilirse bot Telegram’ın henüz onaylamadığı parçadan devam eder. Bağlantıyı kesmek veya durum sorgusunu ya da ayrıntıları kapatmak sonuç takibini siler.
+
 [Bot sohbetleri](https://core.telegram.org/bots/faq) uçtan uca şifrelenmez. Telegram hesabınızı koruyun. Bot anahtarını ve eşleştirme kodunu paylaşmayın. **Bağlantıyı kes** iletişimi durdurur. **Verileri sil** yerel anahtarı ve tercihleri kaldırır. Anahtar açığa çıktıysa [BotFather](https://t.me/BotFather) üzerinden iptal edin. Önceki mesajları Telegram’dan ayrıca silin.
 
 ## Gizlilik ve kurtarma

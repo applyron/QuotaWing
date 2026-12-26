@@ -116,7 +116,8 @@ export const trSettings = {
         group: 'Yakın zamandaki durum bildirimlerini grupla',
         details:
           'Telegram’dan yanıt ve onay ver. Sorular, seçenekler, proje adı, komutlar, dosya yolları ve izinler eşleştirilen sohbete gönderilir.',
-        status: '/status ile görevleri listele',
+        status:
+          'Menüden /status ile görevleri listele. Ayrıntılı yanıtlar açıksa /hesaplar ile e-posta adreslerini, planları ve kotaları gör. /oturumlar ile mesaj gönder ve final yanıtını al.',
         resume: 'Duraklatılmış hedefleri Telegram’dan sürdür',
       },
     },

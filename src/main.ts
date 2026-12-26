@@ -555,6 +555,7 @@ app
               setSharedQuotaReader((account) =>
                 sharedDesktop.hasRecentQuota((scope) => matchesDesktopAccount(scope, account)),
               );
+              sharedDesktop.onRecovered = (change) => telegram.recovered(change);
               sharedDesktop.automation = new DesktopAutomation(sharedDesktop, (state) => {
                 if (globalMainWindow && !globalMainWindow.isDestroyed())
                   globalMainWindow.webContents.send(CODEX_MONITOR_UPDATE_CHANNEL, {

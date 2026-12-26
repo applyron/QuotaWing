@@ -116,7 +116,8 @@ export const enSettings = {
         group: 'Group recent status updates',
         details:
           'Allow replies and one-time approvals in Telegram. The paired chat receives questions, choices, project names, commands, file paths and requested permissions.',
-        status: 'Show task status with /status',
+        status:
+          'List tasks with /status in the menu. With detailed replies enabled, use /hesaplar for email addresses, plans and quotas, and /oturumlar to send instructions and receive final answers.',
         resume: 'Allow resuming a selected paused goal',
       },
     },

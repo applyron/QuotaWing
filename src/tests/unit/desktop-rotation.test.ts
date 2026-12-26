@@ -311,6 +311,8 @@ it('leaves the running desktop alone when an update wins the lock and re-arms af
 
 it('at 5% skips a stale recommendation, switches teams and resumes both projects without text', async () => {
   const { desktop, signal, starts, rows, patch, start } = scenario();
+  const resumed = vi.fn();
+  desktop.onRecovered = resumed;
   patch('inProgress');
   start(94);
   await vi.waitFor(() => expect(desktop.automationStatus?.().state).toBe('ready'));
@@ -324,6 +326,15 @@ it('at 5% skips a stale recommendation, switches teams and resumes both projects
   await vi.waitFor(() => expect(signal).toHaveBeenCalled(), { timeout: 2000 });
   expect(signal.mock.calls).toEqual([['done']]);
   expect(fixture.probe).toHaveBeenCalledTimes(2);
+  expect(resumed).toHaveBeenCalledTimes(2);
+  expect(resumed).toHaveBeenCalledWith({
+    thread: 'one',
+    turn: 'turn-one',
+    project: fingerprint('/projects/one'),
+    source: fingerprint(preferenceKey(rows[0])),
+    target: fingerprint(preferenceKey(rows[2])),
+    next: 'new-one',
+  });
   expect(fixture.stop).toHaveBeenCalledOnce();
   expect(fixture.switch).toHaveBeenCalledWith('a', 'b', expect.any(String));
   expect(starts).toEqual(
@@ -824,6 +835,7 @@ it('keeps an idle question out of the restart journal and quota parking', async 
   await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('waitingQuota'));
   expect(fixture.data.get('desktop.recovery')).toMatchObject({ tasks: [{ thread: 'two' }] });
   expect(automation.decisionNotices()).toMatchObject([{ decision: 'question' }]);
+  expect(automation.parkedSessions()).toEqual(['two']);
   renew(2);
   automation.setRotationExclusions([]);
   await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));

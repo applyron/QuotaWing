@@ -111,7 +111,7 @@ export class BotApi {
     });
     return z.object({ message_id: id }).parse(m).message_id;
   }
-  async closeMessage(owner: number, message: number, content: Message) {
+  async editMessage(owner: number, message: number, content: Message) {
     await this.call('editMessageText', {
       chat_id: owner,
       message_id: message,
