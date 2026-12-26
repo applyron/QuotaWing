@@ -32,12 +32,19 @@ function normalizeQuotaWindow(value: unknown): CodexQuotaWindow | null {
   };
 }
 
+const workspaceLimits = new Set([
+  'workspace_member_credits_depleted',
+  'workspace_owner_credits_depleted',
+  'workspace_member_usage_limit_reached',
+  'workspace_owner_usage_limit_reached',
+]);
 export function normalizeQuotaSnapshot(value: unknown): CodexQuotaSnapshot | null {
   if (!value || typeof value !== 'object') {
     return null;
   }
 
   const snapshot = value as {
+    rateLimitReachedType?: string | null;
     limitId?: string | null;
     limitName?: string | null;
     planType?: string | null;
@@ -47,6 +54,9 @@ export function normalizeQuotaSnapshot(value: unknown): CodexQuotaSnapshot | nul
   };
 
   return {
+    ...(workspaceLimits.has(snapshot.rateLimitReachedType ?? '') && {
+      workspaceLimitReached: true,
+    }),
     limitId: snapshot.limitId ?? null,
     limitName: snapshot.limitName ?? null,
     planType: snapshot.planType ?? null,
@@ -99,6 +109,8 @@ export function normalizeRateLimitsSnapshot(
       )
     : null;
 
+  if (quota && Object.values(quotaByLimitId ?? {}).some((q) => q.workspaceLimitReached))
+    quota.workspaceLimitReached = true;
   if (measuredAt) {
     for (const value of [quota, ...Object.values(quotaByLimitId ?? {})]) {
       for (const window of [value?.primary, value?.secondary]) {

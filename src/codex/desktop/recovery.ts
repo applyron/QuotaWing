@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import { canResumeStep, pendingQuestion, threadSchema, type DesktopTask } from './tasks';
+import {
+  isQuotaFailure,
+  canResumeStep,
+  pendingQuestion,
+  threadSchema,
+  type DesktopTask,
+} from './tasks';
 import type { Rpc } from './session';
 
 const goalSchema = z.object({
@@ -11,6 +17,7 @@ const goalSchema = z.object({
 });
 const lastTurn = z.object({ data: threadSchema.shape.turns.unwrap().length(1) });
 export const checkpointSchema = z.object({
+  quotaFailure: z.literal(true).optional(),
   thread: z.string().min(1),
   project: z.string().min(1),
   turn: z.string().min(1),
@@ -58,8 +65,32 @@ export async function inspectTask(rpc: Rpc, threadId: string) {
     },
   };
 }
+// There is no interrupt/confirmation phase for a turn that already failed.
+// Every operation must have terminated before the server can resume it.
+function safeFailedTurn(items: Parameters<typeof pendingQuestion>[0] | undefined) {
+  return !!items?.length && items.every((i) => canResumeStep(i) && i.status !== 'inProgress');
+}
 export async function captureTask(rpc: Rpc, task: DesktopTask): Promise<Checkpoint> {
   const { thread, turn, data } = await inspectTask(rpc, task.threadId);
+  if (
+    task.quotaFailure &&
+    task.operation === 'failed' &&
+    isQuotaFailure(turn) &&
+    thread.cwd === task.cwd &&
+    turn.id === task.turnId &&
+    (thread.status.type === 'idle' || thread.status.type === 'systemError')
+  ) {
+    return {
+      ...data,
+      quotaFailure: true,
+      waiting: task.waiting || data.waiting,
+      safe:
+        !task.unsafe &&
+        safeFailedTurn(turn.items) &&
+        (!data.goalStatus || data.goalStatus === 'usageLimited' || data.goalStatus === 'active'),
+      stage: 'saved',
+    };
+  }
   if (
     thread.cwd !== task.cwd ||
     turn.id !== task.turnId ||
@@ -157,7 +188,7 @@ export async function recoverTask(
       !valid() ||
       data.project !== record.project ||
       data.waiting ||
-      thread.status.type === 'systemError'
+      (thread.status.type === 'systemError' && !record.quotaFailure)
     )
       return 'review' as const;
     // A naturally completed turn can clear its goal before we observe it.
@@ -167,11 +198,17 @@ export async function recoverTask(
       data.goal !== record.goal ||
       turn.id !== record.turn ||
       thread.status.type === 'active' ||
-      turn.status !== 'interrupted' ||
+      (record.quotaFailure
+        ? !isQuotaFailure(turn) || !safeFailedTurn(turn.items) || data.step !== record.step
+        : turn.status !== 'interrupted') ||
       !matchesInterruptedSteps(record, turn.items) ||
       !turn.items?.length ||
       !turn.items.every(canResumeStep) ||
-      (data.goalStatus && data.goalStatus !== 'active' && data.goalStatus !== 'paused')
+      (data.goalStatus &&
+        data.goalStatus !== 'active' &&
+        (record.quotaFailure
+          ? data.goalStatus !== 'usageLimited' || record.goalStatus !== 'usageLimited'
+          : data.goalStatus !== 'paused'))
     )
       return 'review' as const;
     return state;
@@ -187,8 +224,15 @@ export async function recoverTask(
     state = await inspect();
     if (typeof state === 'string') return mark(state);
   }
-  if (state.thread.status.type !== 'idle') return mark('review');
-  if (state.goal?.status === 'paused') {
+  const idle = (type: string) => type === 'idle' || (record.quotaFailure && type === 'systemError');
+  if (!idle(state.thread.status.type)) return mark('review');
+  // Activating a limited goal may itself start a turn. Inspect again before
+  // sending any empty continuation and never supply user origin on its behalf.
+  if (record.quotaFailure && state.goal?.status === 'usageLimited') {
+    if (!valid()) return mark('review');
+    mark('activated');
+    if (!(await activatePausedGoal(rpc, threadId, 'automatic'))) return mark('review');
+  } else if (state.goal?.status === 'paused') {
     if (record.goalStatus !== 'active' || !valid()) return mark('review');
     mark('activated');
     await activatePausedGoal(rpc, threadId, 'automatic');
@@ -196,11 +240,7 @@ export async function recoverTask(
   await wait(3000);
   state = await inspect();
   if (typeof state === 'string') return mark(state);
-  if (
-    !valid() ||
-    state.thread.status.type !== 'idle' ||
-    (state.goal && state.goal.status !== 'active')
-  )
+  if (!valid() || !idle(state.thread.status.type) || (state.goal && state.goal.status !== 'active'))
     return mark('review');
   mark('sent');
   const answer = await rpc.request('turn/start', {

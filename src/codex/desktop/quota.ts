@@ -10,6 +10,7 @@ const windowSchema = z.object({
   windowDurationMins: z.int().positive().nullish(),
 });
 const limitSchema = z.object({
+  rateLimitReachedType: z.string().nullish(),
   limitId: z.string().nullish(),
   limitName: z.string().nullish(),
   planType: z.string().nullish(),
@@ -46,7 +47,7 @@ export function fullMeasurement(raw: unknown, scope: Scope, at: number): Measure
     scope.workspace,
     at,
   );
-  if (!quota || (!quota.primary && !quota.secondary)) return null;
+  if (!quota || (!quota.primary && !quota.secondary && !quota.workspaceLimitReached)) return null;
   return { quota, quotaByLimitId, lastUpdatedAt: at };
 }
 
@@ -62,6 +63,19 @@ function mergeQuotaEvent(previous: Measurement, scope: Scope, raw: unknown, at: 
     return null;
   const patch = normalizeQuotaSnapshot(event.rateLimits);
   const main = previous.quota;
+  // A workspace denial can arrive on a separate bucket without rolling windows.
+  // Never replace the ordinary percentages with that sparse payload.
+  if (
+    patch?.workspaceLimitReached &&
+    (!patch.planType || !main.planType || patch.planType === main.planType)
+  ) {
+    return main.workspaceLimitReached
+      ? previous
+      : {
+          ...previous,
+          quota: { ...main, workspaceLimitReached: true },
+        };
+  }
   if (
     !patch ||
     !patch.limitId ||
@@ -161,6 +175,14 @@ export class DesktopQuota {
       reading.quota.availableResets === undefined
     )
       reading.quota.availableResets = prior.availableResets;
+    // An ordinary-only read does not retract a premium denial on this connection.
+    const premium = reading.quotaByLimitId?.premium;
+    if (
+      prior?.workspaceLimitReached &&
+      !premium?.credits?.hasCredits &&
+      !premium?.credits?.unlimited
+    )
+      reading.quota.workspaceLimitReached = true;
     this.owner = scope;
     this.fullAt = at;
     this.failures = 0;

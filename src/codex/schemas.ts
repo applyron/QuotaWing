@@ -48,6 +48,7 @@ const CodexQuotaCreditsSnapshotSchema = z.object({
 export const CodexQuotaSnapshotSchema = z.object({
   weeklyOnly: z.boolean().optional(),
   ordinaryUsageAllowed: z.boolean().optional(),
+  workspaceLimitReached: z.boolean().optional(),
   stale: z.boolean().optional(),
   availableResets: z.number().int().nonnegative().optional(),
   limitId: z.string().nullable(),

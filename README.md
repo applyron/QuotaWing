@@ -52,6 +52,8 @@ The **orange area of the tray icon** tracks the remaining five-hour quota, or th
 
 In **Accounts**, open the account details, enable **Exclude from automatic switching** and choose **Save details**. The account stays visible and can be selected manually. At the threshold, switching continues with other eligible accounts.
 
+Codex can report that workspace credits or usage have run out even when more than 5% remains. This also triggers switching. QuotaWing checks the latest turn and goal before resuming work that failed with a usage limit during the connected session. It leaves paused goals and unrelated errors alone. A denied workspace stays out of automatic selection until the next quota reset, when it must pass a fresh check.
+
 An exhausted weekly quota also triggers switching. If no account qualifies at the threshold, QuotaWing saves resumable tasks, closes the managed ChatGPT and Codex session and checks quotas while it remains open. The original account can qualify again after a reset. The wait survives a QuotaWing restart. If account or task identity cannot be verified, automatic recovery stops. Check the account and interrupted tasks before clearing the recovery record in Settings → General.
 
 > [!WARNING]

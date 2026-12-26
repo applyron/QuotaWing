@@ -85,6 +85,7 @@ interface CodexQuotaCreditsSnapshot {
 export interface CodexQuotaSnapshot {
   weeklyOnly?: boolean;
   ordinaryUsageAllowed?: boolean;
+  workspaceLimitReached?: boolean;
   stale?: boolean;
   availableResets?: number;
   limitId: string | null;

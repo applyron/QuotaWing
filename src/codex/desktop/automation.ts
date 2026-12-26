@@ -60,6 +60,26 @@ type Link = NonNullable<ReturnType<SharedDesktop['connection']>>;
 type State = AutomationStatus['state'];
 // These identifiers can show a reminder, never initiate a task or an account switch.
 const reminder = checkpointSchema.pick({ thread: true, project: true, turn: true });
+// A healthy ordinary quota can coexist with a denied premium bucket. Keep
+// that workspace out of the pool until a new period can be probed, including
+// while parked and after restarting the manager. Never persist account IDs.
+const deniedKey = 'desktop.deniedPeriods';
+const deniedPeriods = () =>
+  z.record(z.string(), z.number()).parse(getLocalCodexSetting(deniedKey, {}, strict) ?? {});
+function availableRows(rows: CodexAccountRecord[]) {
+  const denied = deniedPeriods();
+  const now = Date.now();
+  return rows.filter((a) => (denied[fingerprint(a.accountId)] ?? 0) <= now);
+}
+function rememberDenial(active: CodexAccountRecord, fresh: NonNullable<Link['sample']>) {
+  const now = Date.now();
+  const until = readCodexQuota(fresh, now).windows.find(
+    (w) => w.resetsAt && w.resetsAt > now,
+  )?.resetsAt;
+  const denied = Object.fromEntries(Object.entries(deniedPeriods()).filter(([, t]) => t > now));
+  denied[fingerprint(active.accountId)] = until ?? now + 300_000;
+  setLocalCodexSetting(deniedKey, denied, strict);
+}
 const reminderKey = 'desktop.taskReview';
 const key = 'desktop.recovery';
 const strict = { strict: true };
@@ -125,7 +145,8 @@ async function probe(target: CodexAccountRecord) {
     !authError &&
       status.session.state === 'ready' &&
       status.liveAccountIdentityKey === getCodexRecordIdentityKey(target) &&
-      status.quota?.ordinaryUsageAllowed === true,
+      status.quota?.ordinaryUsageAllowed === true &&
+      !status.quota.workspaceLimitReached,
   );
   return { ...target, snapshot: status };
 }
@@ -331,7 +352,9 @@ export class DesktopAutomation {
     const instance = link.index.scope.instance;
     const manual = owner(link).manual();
     const candidate =
-      opts.autoSwitch && this.excluded ? nextAccount(this.excluded, rows, Date.now()) : null;
+      opts.autoSwitch && this.excluded
+        ? nextAccount(this.excluded, availableRows(rows), Date.now())
+        : null;
     this.status.target = candidate?.account.id;
     this.status.reason = candidate?.reason;
     const safe = (record: Journal) =>
@@ -395,18 +418,22 @@ export class DesktopAutomation {
     if (!opts.autoSwitch) return this.report(interruptionBlock() ?? 'watching');
     if (!this.excluded) return this.report('checking');
     const now = Date.now();
+    const hardLimit = () =>
+      !!this.desktop.connection()?.sample?.quota.workspaceLimitReached ||
+      [...link.index.tasks.values()].some((t) => t.quotaFailure);
     const window = quotaDecision(link.sample, now).window;
     if (
-      !window ||
-      !link.sample?.quota.limitId ||
-      !readCodexQuota(link.sample, now).windows.some(
-        (w) => w.kind === window && w.remaining !== null && w.resetsAt,
-      )
+      !hardLimit() &&
+      (!window ||
+        !link.sample?.quota.limitId ||
+        !readCodexQuota(link.sample, now).windows.some(
+          (w) => w.kind === window && w.remaining !== null && w.resetsAt,
+        ))
     )
       return this.report('noQuota');
     const period = criticalPeriod(link.sample, Date.now());
-    if (!candidate && !period) return this.report('noTarget');
-    if (!period) {
+    if (!candidate && !period && !hardLimit()) return this.report('noTarget');
+    if (!period && !hardLimit()) {
       this.notified = '';
       return this.report('ready');
     }
@@ -425,8 +452,12 @@ export class DesktopAutomation {
       if (!current()) return;
       stage = 'source quota';
       const fresh = await verifyQuota(link, active);
-      check(current() && fresh && samePeriod(period, criticalPeriod(fresh, Date.now())));
-      if (!target && uncertain && readCodexQuota(fresh).state !== 'exhausted') {
+      check(
+        current() &&
+          fresh &&
+          (hardLimit() || samePeriod(period, criticalPeriod(fresh, Date.now()))),
+      );
+      if (!target && uncertain && !hardLimit() && readCodexQuota(fresh).state !== 'exhausted') {
         this.retryAfter = Date.now() + 15000;
         return this.report('blocked');
       }
@@ -453,7 +484,7 @@ export class DesktopAutomation {
       stage = 'desktop ownership';
       check(current() && (await owner(link).exact()) && identity(link, active));
       stage = 'task capture';
-      await this.rotate(link, active, target, gen);
+      await this.rotate(link, active, target, gen, fresh);
     }).catch(() => {
       logger.warn('Codex rotation deferred during ' + stage);
       this.retryAfter = Date.now() + 10000;
@@ -468,7 +499,7 @@ export class DesktopAutomation {
     const source = rows.find((a) => a.isActive);
     // Once closed, the original account can itself renew. Do not count a
     // duplicate record for the same workspace as a different account.
-    let pool = rows
+    let pool = availableRows(rows)
       .filter((a) => a.isActive || a.accountId !== source?.accountId)
       .map((a) => (parked && a.isActive ? { ...a, isActive: false } : a));
     while (current() && this.excluded) {
@@ -629,6 +660,7 @@ export class DesktopAutomation {
     active: CodexAccountRecord,
     target: CodexAccountRecord | null,
     gen: number,
+    fresh: NonNullable<Link['sample']>,
   ) {
     const managed = owner(link);
     const release = managed.freeze();
@@ -656,14 +688,55 @@ export class DesktopAutomation {
       const tasks = activity(link);
       if (tasks.some((t) => t.waiting)) return this.report('waiting');
       if (tasks.some((t) => t.unsafe || t.operation !== 'inProgress')) return this.report('unsafe');
-      log.tasks = await Promise.all(tasks.map((t) => captureTask(link.rpc, t)));
+      const failures = [...link.index.tasks.values()].filter(
+        (t) => t.quotaFailure && t.operation === 'failed',
+      );
+      check(
+        failures.length ||
+          this.desktop.connection()?.sample?.quota.workspaceLimitReached ||
+          criticalPeriod(fresh, Date.now()),
+      );
+      log.tasks = await Promise.all([...tasks, ...failures].map((t) => captureTask(link.rpc, t)));
       check(valid());
       if (log.tasks.some((t) => t.waiting)) return this.report('waiting');
-      if (log.tasks.some((t) => !t.safe)) return this.report('unsafe');
+      if (log.tasks.some((t) => !t.safe && !t.quotaFailure)) return this.report('unsafe');
+      // A terminal but unresumable failure must not prevent recovery of other projects.
+      const unsafe = log.tasks.filter((t) => !t.safe);
+      if (unsafe.length) {
+        const notices = this.reminders();
+        for (const task of unsafe) {
+          if (!notices.some((t) => t.thread === task.thread && t.turn === task.turn))
+            notices.push(reminder.parse(task));
+        }
+        setLocalCodexSetting(reminderKey, notices, strict);
+        this.status.needsReview = true;
+        log.tasks = log.tasks.filter((t) => t.safe);
+      }
       save(log);
       stage = 'task interruption';
       for (const task of log.tasks) {
         const t = link.index.tasks.get(task.thread);
+        if (task.quotaFailure) continue;
+        // Quota can run out before the interrupt or while its reply is in flight.
+        const captureFailure = async () => {
+          check(t && valid() && t.turnId === task.turn);
+          const failed = await captureTask(link.rpc, t);
+          check(
+            valid() &&
+              failed.quotaFailure &&
+              failed.safe &&
+              !failed.waiting &&
+              failed.turn === task.turn &&
+              failed.project === task.project &&
+              failed.goal === task.goal,
+          );
+          Object.assign(task, failed);
+        };
+        if (t?.quotaFailure) {
+          await captureFailure();
+          save(log);
+          continue;
+        }
         check(
           valid() &&
             t &&
@@ -687,6 +760,11 @@ export class DesktopAutomation {
           attempt++
         ) {
           await delay(500);
+          if (t.quotaFailure) {
+            await captureFailure();
+            confirmed = true;
+            break;
+          }
           if (await confirmInterruption(link.rpc, task).catch(() => false)) {
             confirmed = true;
             break;
@@ -706,6 +784,12 @@ export class DesktopAutomation {
         if (live) check(syncInterruptedCommands(task, live));
       }
       save(log);
+      if (
+        this.desktop.connection()?.sample?.quota.workspaceLimitReached ||
+        failures.length ||
+        log.tasks.some((t) => t.quotaFailure)
+      )
+        rememberDenial(active, fresh);
       stage = 'desktop shutdown';
       await managed.stop(idle);
       // The interrupted turns are confirmed and only our own desktop was stopped.

@@ -159,6 +159,7 @@ export function quotaDecision(source: QuotaSource | null | undefined, now: numbe
     weeklyRisk: pair && isCritical(week[0]),
     eligible:
       (pair || single) &&
+      !q?.workspaceLimitReached &&
       q?.ordinaryUsageAllowed !== false &&
       windows.every((w) => w.state === 'current' && !!w.resetsAt && w.remaining !== null) &&
       [q?.primary, q?.secondary].every(

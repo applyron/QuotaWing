@@ -165,7 +165,12 @@ export class SessionIndex {
         event.id === undefined)
     )
       return;
-    if (!this.tasks.has(id) && !this.attaching.has(id) && event.method === 'turn/started') {
+    if (
+      !this.tasks.has(id) &&
+      !this.attaching.has(id) &&
+      !this.early.has(id) &&
+      (event.method === 'turn/started' || event.method === 'turn/completed')
+    ) {
       if (this.early.size >= 128) throw Error('Too many pending threads');
       this.early.set(id, []);
     }

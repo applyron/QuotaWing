@@ -167,3 +167,62 @@ describe('shared desktop quota', () => {
     expect(misses).toBe(0);
   });
 });
+
+it.each([
+  'workspace_member_credits_depleted',
+  'workspace_owner_credits_depleted',
+  'workspace_member_usage_limit_reached',
+  'workspace_owner_usage_limit_reached',
+])('accepts %s even in a sparse premium update', (rateLimitReachedType) => {
+  const feed = new DesktopQuota(async () => {});
+  const event = {
+    rateLimits: { limitId: 'premium', rateLimitReachedType, primary: null, secondary: null },
+  };
+  feed.read(scope, full(94), at, feed.revision);
+  expect(feed.notify(scope, { ...event, accountId: 'different' }, at + 1)).toBeUndefined();
+  expect(feed.current?.quota.workspaceLimitReached).toBeFalsy();
+  expect(feed.notify(scope, event, at + 2)).toBeTruthy();
+  expect(feed.current?.quota).toMatchObject({
+    workspaceLimitReached: true,
+    primary: { usedPercent: 94 },
+    limitId: 'codex',
+  });
+  feed.read(scope, full(94), at + 3, feed.revision);
+  expect(feed.current?.quota.workspaceLimitReached).toBe(true);
+  feed.clear();
+  feed.read(scope, full(94), at + 4, feed.revision);
+  expect(feed.current?.quota.workspaceLimitReached).toBeFalsy();
+});
+
+it('rejects a depleted target even on a full read with healthy standard quota', () => {
+  const sample = fullMeasurement(
+    {
+      ...full(10),
+      rateLimitsByLimitId: {
+        premium: { limitId: 'premium', rateLimitReachedType: 'workspace_member_credits_depleted' },
+      },
+    },
+    scope,
+    at,
+  );
+  expect(quotaDecision(sample, at).eligible).toBe(false);
+});
+
+it('ignores an empty credit balance and transient throttling without an explicit denial', () => {
+  const feed = new DesktopQuota(async () => {});
+  feed.read(scope, full(10), at, feed.revision);
+  for (const rateLimitReachedType of [null, 'rate_limit_reached', 'unknown']) {
+    feed.notify(
+      scope,
+      {
+        rateLimits: {
+          limitId: 'premium',
+          credits: { hasCredits: false, unlimited: false, balance: '0' },
+          rateLimitReachedType,
+        },
+      },
+      at + 10,
+    );
+    expect(feed.current?.quota.workspaceLimitReached).toBeFalsy();
+  }
+});

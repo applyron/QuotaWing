@@ -152,7 +152,7 @@ export const enSettings = {
     recovery: {
       autoSwitch: 'Automatic account switching',
       switchHelp:
-        'Switch to the recommended account at 5% or less of the five-hour quota. For weekly-only plans, use the weekly quota. ChatGPT will reopen and try to resume tasks across all projects. The new account may belong to another team and have access to task history. When no account is available, tasks are saved and the connected Codex session closes until quota renews.',
+        'Switch at 5% or less of the five-hour quota or when workspace credits run out. Weekly-only plans use the weekly quota. ChatGPT reopens and tries to resume interrupted and quota-limited tasks across projects. The new account may belong to another team and have access to task history. When no account is available, tasks are saved and the connected Codex session closes until quota renews.',
       recoverOnRestart: 'Resume interrupted tasks on the same account',
       restartHelp:
         'If ChatGPT closes unexpectedly, try to resume unfinished tasks when it reopens. Automatic account switching works independently.',

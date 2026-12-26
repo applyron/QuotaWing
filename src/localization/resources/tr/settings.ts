@@ -153,7 +153,7 @@ export const trSettings = {
     recovery: {
       autoSwitch: 'Otomatik hesap geçişi',
       switchHelp:
-        '5 saatlik kotanın %5’i veya daha azı kaldığında önerilen hesaba geçer. 5 saatlik sınır yoksa haftalık kotayı izler. ChatGPT yeniden açılır ve kesilen görevler sürdürülür. Yeni hesap farklı bir ekibe ait olabilir ve görev geçmişine erişebilir. Uygun hesap yoksa görevler kaydedilir ve bağlı Codex oturumu kota yenilenene kadar kapatılır.',
+        'Beş saatlik kota %5’e düştüğünde veya çalışma alanı kredisi tükendiğinde hesap değiştirir. Yalnız haftalık sınır varsa onu izler. ChatGPT yeniden açılır ve kota nedeniyle duran görevleri sürdürmeyi dener. Yeni hesap farklı bir ekibe ait olabilir ve görev geçmişine erişebilir. Uygun hesap yoksa görevler kaydedilir ve bağlı Codex oturumu kota yenilenene kadar kapatılır.',
       recoverOnRestart: 'Kesilen görevleri aynı hesapta sürdür',
       restartHelp:
         'ChatGPT beklenmedik şekilde kapanırsa yeniden açıldığında yarım kalan görevleri sürdürmeyi dener. Hesap geçişi için bu ayar gerekmez.',

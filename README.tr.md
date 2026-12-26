@@ -52,6 +52,8 @@ Linux’ta `sha256sum -c SHA256SUMS_linux_x64.txt --ignore-missing` çıktısın
 
 **Hesaplar → Hesap ayrıntıları → Otomatik geçişten hariç tut** seçeneğini açıp **Düzeni kaydet** düğmesine basın. Hesap listede kalır ve elle seçilebilir. Sınıra gelince diğer uygun hesaplara geçiş devam eder.
 
+Codex, %5’ten fazla kota görünürken de çalışma alanı kredisinin veya kullanım hakkının tükendiğini bildirebilir. Bu bildirim de geçişi başlatır. QuotaWing, bağlı oturumda kota hatasıyla duran işleri sürdürmeden önce son turu ve hedefi doğrular. Elle duraklatılan hedefleri ve başka hatalarla sonlanan işleri başlatmaz. Kullanım hakkı tükenen çalışma alanını bir sonraki kota yenilenmesine kadar otomatik seçimin dışında tutar ve yeniden seçmeden önce kotayı doğrular.
+
 Haftalık kotanın tamamen tükenmesi de geçişi başlatır. Eşikte uygun hesap yoksa QuotaWing güvenle kesilebilen görevleri kaydeder, yönettiği ChatGPT ve Codex oturumunu kapatır ve açık kaldığı sürece kotaları denetler. Kota yenilendiğinde önceki hesap da uygunsa yeniden seçilebilir. QuotaWing yeniden başlasa bile bekleme kaydı korunur. Hesap ya da görev kimliği doğrulanamazsa otomatik devam durur. Ayarlar → Genel bölümünden kurtarma kaydını temizlemeden önce hesabı ve kesilen görevleri kontrol edin.
 
 > [!WARNING]

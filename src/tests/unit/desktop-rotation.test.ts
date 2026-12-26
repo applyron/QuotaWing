@@ -149,7 +149,7 @@ function scenario() {
       }),
     ]),
   );
-  const starts: unknown[] = [];
+  const starts: Record<string, string>[] = [];
   const lateCommands = new Map<string, string>();
   function connection(index: number, reopened = false) {
     const account = rows[index];
@@ -178,13 +178,20 @@ function scenario() {
               if (task.operation === 'interrupted') await fixture.confirmation();
               return { thread: { id: task.threadId, cwd: task.cwd, status: task.status } };
             case 'thread/goal/get':
-              return { goal: null };
+              return {
+                goal: task.goal ? { status: task.goal, createdAt: 12, objective: 'test' } : null,
+              };
+            case 'thread/goal/set':
+              task.setGoal('active');
+              return { goal: { status: 'active' } };
             case 'thread/turns/list':
               return {
                 data: [
                   {
                     id: task.turnId,
                     status: task.operation,
+                    error:
+                      task.operation === 'failed' ? { codexErrorInfo: 'usageLimitExceeded' } : null,
                     items: [
                       ...history(task.threadId),
                       {
@@ -633,4 +640,169 @@ it('reconciles a completed unloaded turn using only history and never resumes it
   expect(request.mock.calls.map((c) => c[0])).toEqual(['thread/read', 'thread/turns/list']);
   expect(starts).toEqual([]);
   expect(fixture.data.get('desktop.taskReview')).toEqual([]);
+});
+
+function failQuota(task: DesktopTask, code = 'usageLimitExceeded') {
+  task.apply({
+    method: 'thread/status/changed',
+    params: { threadId: task.threadId, status: { type: 'systemError' } },
+  });
+  task.apply({
+    method: 'turn/completed',
+    params: {
+      threadId: task.threadId,
+      turn: {
+        id: task.turnId,
+        status: 'failed',
+        items: [],
+        error: { codexErrorInfo: code },
+      },
+    },
+  });
+}
+
+it('parks a failed goal alongside running work at 6% remaining and recovers each once', async () => {
+  const { tasks, start, signal, rows, renew, starts, desktop, automation } = scenario();
+  const task = tasks.get('one')!;
+  task.setGoal('usageLimited');
+  failQuota(task);
+  rows[1].snapshot.quota.primary.usedPercent = rows[2].snapshot.quota.primary.usedPercent = 100;
+  start(94);
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('waitingQuota'));
+  expect(fixture.interruptReply).toHaveBeenCalledOnce();
+  expect(fixture.data.get('desktop.recovery')).toMatchObject({
+    phase: 'waitingQuota',
+    tasks: expect.arrayContaining([
+      expect.objectContaining({ thread: 'one', quotaFailure: true, stage: 'saved' }),
+      expect.objectContaining({ thread: 'two', stage: 'saved' }),
+    ]),
+  });
+  renew(2);
+  automation.setRotationExclusions([]);
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+  expect(starts.map((v) => v.threadId).sort()).toEqual(['one', 'two']);
+  expect(task.goal).toBe('active');
+  expect(desktop.automationStatus?.().needsReview).toBe(false);
+});
+
+it('switches on a workspace credit signal independently of both percentages', async () => {
+  const { desktop, signal, start, starts } = scenario();
+  Object.assign(desktop.connection()!.sample!.quota, { workspaceLimitReached: true });
+  start(25);
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+  expect(starts).toHaveLength(2);
+});
+
+it('leaves unrelated failed turns alone even if the quota threshold is reached', async () => {
+  const { tasks, start, signal, starts } = scenario();
+  failQuota(tasks.get('one')!, 'internalServerError');
+  start();
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+  expect(starts).toEqual([expect.objectContaining({ threadId: 'two' })]);
+});
+
+it('does not send an interrupt to a task that ran out of quota during another interrupt', async () => {
+  const { tasks, start, signal, starts } = scenario();
+  fixture.interruptReply.mockImplementationOnce(() => failQuota(tasks.get('two')!));
+  start();
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+  expect(fixture.interruptReply).toHaveBeenCalledOnce();
+  expect(starts.map((t) => t.threadId)).toEqual(['one', 'two']);
+});
+
+it('uses the failed turn history when quota wins the race with an interrupt', async () => {
+  const { tasks, start, signal, starts } = scenario();
+  fixture.interruptReply.mockImplementationOnce(() => failQuota(tasks.get('one')!));
+  start();
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+  expect(fixture.interruptReply).toHaveBeenCalledTimes(2);
+  expect(starts.map((t) => t.threadId)).toEqual(['one', 'two']);
+});
+
+it.each(['paused', 'blocked', 'complete', 'budgetLimited'] as const)(
+  'keeps %s goals out of quota retries without dropping other tasks',
+  async (status) => {
+    const { tasks, start, signal, starts } = scenario();
+    const failed = tasks.get('one')!;
+    failQuota(failed);
+    failed.setGoal(status);
+    start(20);
+    await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+    expect(starts.map((t) => t.threadId)).toEqual(['two']);
+    expect(fixture.data.get('desktop.taskReview')).toEqual([
+      expect.objectContaining({ thread: 'one' }),
+    ]);
+  },
+);
+
+it('does not immediately reopen the denied workspace when ordinary quota is still high', async () => {
+  const { tasks, rows, desktop, start, signal, renew, reopen } = scenario();
+  failQuota(tasks.get('one')!);
+  rows[1].snapshot.quota.primary.usedPercent = rows[2].snapshot.quota.primary.usedPercent = 100;
+  start(30);
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('waitingQuota'));
+  renew(0);
+  const fresh = new DesktopAutomation(desktop, signal);
+  fresh.setRotationExclusions([]);
+  fresh.configure({ autoSwitch: true, recoverOnRestart: false });
+  await vi.waitFor(() => expect(desktop.automationStatus?.().state).toBe('waitingQuota'));
+  expect(fixture.probe).not.toHaveBeenCalled();
+  expect(reopen).not.toHaveBeenCalled();
+  renew(2);
+  fresh.setRotationExclusions([]);
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+  expect(fixture.switch).toHaveBeenCalledWith('a', 'b', expect.any(String));
+});
+
+it('does not pick up old quota errors merely because a conversation is loaded', () => {
+  const task = new DesktopTask(
+    { instance: '1', account: 'a', workspace: 'w' },
+    {
+      id: 'one',
+      cwd: '/example',
+      status: { type: 'idle' },
+      turns: [{ id: 'old', status: 'failed', error: { codexErrorInfo: 'usageLimitExceeded' } }],
+    },
+  );
+  expect(task.quotaFailure).toBe(false);
+  failQuota(task);
+  expect(task.quotaFailure).toBe(true);
+  task.apply({
+    method: 'turn/started',
+    params: { threadId: 'one', turn: { id: 'new', status: 'inProgress' } },
+  });
+  expect(task.quotaFailure).toBe(false);
+});
+
+it('waits for outstanding approvals on a premium denial before capturing any tasks', async () => {
+  const { tasks, desktop, start, signal } = scenario();
+  tasks.get('two')!.status = { type: 'active', activeFlags: ['waitingOnApproval'] };
+  failQuota(tasks.get('one')!);
+  start(35);
+  await vi.waitFor(() => expect(desktop.automationStatus?.().state).toBe('waiting'));
+  expect(fixture.stop).not.toHaveBeenCalled();
+  expect(fixture.interruptReply).not.toHaveBeenCalled();
+  tasks.get('two')!.status = { type: 'active' };
+  desktop.onActivity?.();
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+  expect(fixture.interruptReply).toHaveBeenCalledOnce();
+});
+
+it('allows a renewed workspace only after a fresh probe following the denied period', async () => {
+  const { tasks, rows, desktop, start, signal, renew, reopen } = scenario();
+  failQuota(tasks.get('one')!);
+  rows[1].snapshot.quota.primary.usedPercent = rows[2].snapshot.quota.primary.usedPercent = 100;
+  start(20);
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('waitingQuota'));
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 101000);
+  try {
+    renew(0);
+    desktop.onActivity?.();
+    await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+    expect(fixture.probe).toHaveBeenCalledOnce();
+    expect(reopen).toHaveBeenCalledOnce();
+    expect(fixture.switch).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+  }
 });

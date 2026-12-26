@@ -71,7 +71,14 @@ export function pendingQuestion(items: z.infer<typeof item>[]) {
   );
 }
 
+export function isQuotaFailure(turn: {
+  status: string;
+  error?: { codexErrorInfo?: unknown } | null;
+}) {
+  return turn.status === 'failed' && turn.error?.codexErrorInfo === 'usageLimitExceeded';
+}
 const turn = z.object({
+  error: z.object({ codexErrorInfo: z.unknown().optional() }).nullish(),
   id,
   status: z.enum(['inProgress', 'completed', 'interrupted', 'failed']),
   items: z.array(item).optional(),
@@ -139,6 +146,9 @@ export class DesktopTask {
   get unsafe() {
     return this.unresolved.size > 0;
   }
+  // Only a completion observed on this connection can nominate a failed turn.
+  // Merely loading an old failed conversation must never restart it.
+  quotaFailure = false;
   observedStart = false;
   lastStep?: string;
   questionId?: string;
@@ -254,6 +264,7 @@ export class DesktopTask {
             : 'cleared',
         );
       if (this.turnId !== p.turn.id) {
+        this.quotaFailure = false;
         this.resolved.clear();
         this.unresolved.clear();
         this.commands.clear();
@@ -265,6 +276,7 @@ export class DesktopTask {
       this.operation = p.turn.status;
     } else if (e.method === 'turn/completed' && p.turn?.id === this.turnId && p.turn) {
       this.operation = p.turn.status;
+      this.quotaFailure = isQuotaFailure(p.turn);
       // Some command IDs are first reported in the final interrupted turn.
       if (this.operation === 'interrupted') {
         for (const item of p.turn.items ?? [])

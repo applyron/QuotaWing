@@ -76,6 +76,7 @@ interface CodexRateLimitWindow {
 }
 
 interface CodexRateLimitSnapshot {
+  rateLimitReachedType?: string | null;
   limitId?: string | null;
   limitName?: string | null;
   planType?: string | null;
