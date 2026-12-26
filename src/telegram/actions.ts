@@ -53,8 +53,11 @@ export function offers(task: DesktopTask, now: number) {
   return result;
 }
 export function stillCurrent(o: Offer, now: number) {
+  return now < o.expires && pending(o, now);
+}
+export function pending(o: Offer, now: number) {
   const t = o.task;
-  if (now >= o.expires || t.turnId !== o.turn) return false;
+  if (t.turnId !== o.turn) return false;
   if (o.ticket) return t.canReply(o.ticket, t.scope, now);
   if (o.goal) return t.goal === 'paused' && t.status.type === 'idle' && !t.waiting;
   return (

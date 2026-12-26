@@ -1,8 +1,16 @@
 import { randomBytes } from 'node:crypto';
-import { cardMessage, taskLabel, messageParts, outcomeMessage } from './messages';
+import {
+  cardMessage,
+  taskLabel,
+  summary,
+  notification,
+  outcomeMessage,
+  type Result,
+} from './messages';
 import type { TelegramPrefs, telegramEvents } from '../types/telegram';
-import { BotApi, privateSender, type Update } from './api';
-import { answer, deliver, offers, stillCurrent, type Card, type Offer } from './actions';
+import { join, styled, messageParts, type Message } from './format';
+import { BotApi, TelegramFault, privateSender, type Update } from './api';
+import { answer, deliver, offers, pending, stillCurrent, type Card, type Offer } from './actions';
 import { fingerprint, inspectTask } from '../codex/desktop/recovery';
 import { criticalPeriod } from '../codex/desktop/decision';
 import { sharedDesktop } from '../codex/desktop/service';
@@ -30,14 +38,15 @@ type Context = {
   save: () => void;
   text: () => TelegramText;
 };
+type DisplayedCard = Card & { interactive: boolean; replyOnly: boolean };
 export class Board {
-  private cards = new Map<number, Card>();
+  private cards = new Map<number, DisplayedCard>();
   private previous = new WeakMap<DesktopTask, string>();
   private previousUser = '';
   private connected = false;
   private lastStatus = 0;
   private processing = false;
-  private backlog: string[] = [];
+  private backlog: Message[] = [];
   private nextFlush = 0;
   constructor(private ctx: Context) {}
   private get words() {
@@ -47,20 +56,10 @@ export class Board {
     return taskLabel(t, this.words, this.ctx.prefs.details);
   }
   private event(e: Event, t?: DesktopTask) {
-    if (this.ctx.prefs.events.includes(e))
-      this.backlog.push(
-        [
-          this.words[e],
-          t && this.label(t),
-          e === 'paused' &&
-            t?.goal === 'paused' &&
-            this.ctx.prefs.resume &&
-            this.ctx.prefs.status &&
-            '/status → ' + this.words.resume,
-        ]
-          .filter(Boolean)
-          .join('\n'),
-      );
+    if (!this.ctx.prefs.events.includes(e)) return;
+    const item = notification(e, this.words, t && this.label(t));
+    if (e === 'error' || e === 'lost') this.backlog.unshift(item);
+    else this.backlog.push(item);
   }
   private async verified(link: Link) {
     const active = await CodexAccountStore.getActiveAccount();
@@ -73,24 +72,31 @@ export class Board {
       matchesDesktopAccount(link.index.scope, active);
     if (current()) return { user, current };
   }
-  private async send(text: string, buttons?: { text: string; callback_data: string }[]) {
+  private async send(content: Message, replyTo?: number) {
     const c = this.ctx;
-    const parts = messageParts(text);
-    const last = parts.pop()!;
-    for (const part of parts) {
+    let id = 0;
+    for (const part of messageParts(content)) {
       if (!c.current()) throw Error('Stopped');
-      await c.api.send(c.owner, part, c.prefs.quiet);
+      id = await c.api.send(c.owner, part, c.prefs.quiet, replyTo);
+      replyTo ??= id;
     }
-    if (!c.current()) throw Error('Stopped');
-    return c.api.send(c.owner, last, c.prefs.quiet, buttons);
+    return id;
   }
-  private async retire(message: number, text: string) {
+  private async retire(message: number, content: Message, replyOnly = false) {
     const c = this.ctx;
     this.cards.delete(message);
     try {
-      await c.api.closeMessage(c.owner, message, text);
-    } catch {
-      return;
+      await c.api.closeMessage(c.owner, message, content);
+    } catch (error) {
+      // Some clients' standalone ForceReply messages cannot be edited.
+      if (
+        !replyOnly ||
+        !(error instanceof TelegramFault) ||
+        error.kind !== 'rejected' ||
+        !c.current()
+      )
+        return;
+      await c.api.send(c.owner, content, true, message);
     }
     const r = c.receipts.find((r) => r.message === message);
     if (r) {
@@ -100,7 +106,8 @@ export class Board {
   }
   async clean() {
     for (const r of this.ctx.receipts)
-      if (r.message && !this.cards.has(r.message)) await this.retire(r.message, this.words.closed);
+      if (r.message && !this.cards.has(r.message))
+        await this.retire(r.message, notification('closed', this.words));
   }
   private async present(o: Offer, answers: string[] = []) {
     const c = this.ctx,
@@ -112,19 +119,21 @@ export class Board {
       nonce: randomBytes(15).toString('base64url'),
       message: 0,
     };
-    const { text, buttons } = cardMessage(card, w, c.prefs.details);
-    card.message = await this.send(text, buttons);
-    if (!buttons) return;
-    if (!c.current() || !stillCurrent(o, Date.now())) {
-      await this.retire(card.message, w.closed);
+    const content = cardMessage(card, w, c.prefs.details);
+    const interactive = !!(content.buttons?.length || content.forceReply);
+    const replyOnly = !!content.forceReply && !content.buttons?.length;
+    card.message = await this.send(content);
+    if (!c.current() || !pending(o, Date.now()) || (interactive && Date.now() >= o.expires)) {
+      await this.retire(card.message, notification('closed', w), replyOnly);
       return;
     }
     const receipt = c.receipts.find((r) => r.key === o.key);
     if (!receipt) throw Error('No receipt');
     receipt.message = card.message;
-    receipt.at = card.created;
+    // Subsequent questions share the original five-minute deadline.
+    if (!answers.length) receipt.at = o.expires - 300000;
     c.save();
-    this.cards.set(card.message, card);
+    this.cards.set(card.message, { ...card, interactive, replyOnly });
   }
   private async requests(t: DesktopTask, current: () => boolean, refresh = false) {
     for (const o of offers(t, Date.now())) {
@@ -151,6 +160,48 @@ export class Board {
     c.save();
     return true;
   }
+  private async offerResume(t: DesktopTask, link: Link, current: () => boolean) {
+    const { prefs, receipts } = this.ctx;
+    if (
+      !prefs.status ||
+      !prefs.resume ||
+      !t.turnId ||
+      t.goal !== 'paused' ||
+      t.waiting ||
+      t.status.type !== 'idle'
+    )
+      return false;
+    const info = await inspectTask(link.rpc, t.threadId).catch(() => undefined);
+    if (
+      !info?.data.goal ||
+      info.goal?.status !== 'paused' ||
+      info.data.waiting ||
+      info.thread.status.type !== 'idle' ||
+      !['interrupted', 'completed'].includes(info.turn.status) ||
+      info.turn.id !== t.turnId ||
+      info.thread.cwd !== t.cwd ||
+      !current() ||
+      link.index.tasks.get(t.threadId) !== t
+    )
+      return false;
+    const key = fingerprint(t.scope, t.threadId, t.turnId, info.data.goal);
+    const old = receipts.find((r) => r.key === key);
+    if (old && !old.message && Date.now() - old.at >= 300000)
+      receipts.splice(receipts.indexOf(old), 1);
+    if (!this.reserve(key)) return !!old?.message;
+    await this.present({
+      task: t,
+      turn: t.turnId,
+      key,
+      goal: info.data.goal,
+      expires: Date.now() + 300000,
+    });
+    return true;
+  }
+  private result(card: DisplayedCard, outcome: Result, selection?: string) {
+    const { details, status } = this.ctx.prefs;
+    return outcomeMessage(card, this.words, details, outcome, status, selection);
+  }
   async tick() {
     if (this.processing || !this.ctx.current()) return;
     const link = sharedDesktop.connection();
@@ -158,24 +209,17 @@ export class Board {
     if (!this.ctx.current()) return;
     for (const [m, card] of this.cards) {
       const o = card.offer;
-      if (
-        !user ||
-        link?.index.tasks.get(o.task.threadId) !== o.task ||
-        !stillCurrent(o, Date.now())
-      ) {
-        const closed =
-          Date.now() < o.expires
-            ? this.words.closed
-            : this.ctx.prefs.status
-              ? this.words.refresh
-              : this.words.expired;
-        await this.retire(
-          m,
-          user && this.ctx.current() && link?.index.tasks.get(o.task.threadId) === o.task
-            ? outcomeMessage(card, this.words, this.ctx.prefs.details, closed)
-            : this.words.closed,
-        );
-      }
+      const now = Date.now();
+      const same = user?.current() && link?.index.tasks.get(o.task.threadId) === o.task;
+      const waiting = same && pending(o, now);
+      if (waiting && (!card.interactive || now < o.expires)) continue;
+      await this.retire(
+        m,
+        same
+          ? this.result(card, waiting ? 'expired' : 'closed')
+          : notification('closed', this.words),
+        card.replyOnly,
+      );
     }
     if (!user || !link) {
       if (this.connected && !link) this.event('lost');
@@ -206,9 +250,13 @@ export class Board {
           else if (
             (t.goal === 'paused' && goal !== 'paused') ||
             (t.operation === 'interrupted' && op !== 'interrupted')
-          )
-            this.event('paused', t);
-          else if (
+          ) {
+            if (
+              this.ctx.prefs.events.includes('paused') &&
+              !(await this.offerResume(t, link, user.current))
+            )
+              this.event('paused', t);
+          } else if (
             t.operation === 'completed' &&
             !t.waiting &&
             (op !== 'completed' || last.split('/')[0] !== t.turnId)
@@ -226,7 +274,7 @@ export class Board {
     if (Date.now() < this.nextFlush) return;
     this.nextFlush = 0;
     const batch = this.backlog.slice(0, this.ctx.prefs.group ? 10 : 1);
-    await this.send(batch.join('\n\n'));
+    await this.send(summary(batch));
     this.backlog.splice(0, batch.length);
   }
   private async status() {
@@ -234,12 +282,10 @@ export class Board {
     this.lastStatus = Date.now();
     const link = sharedDesktop.connection();
     const scope = link && (await this.verified(link));
-    if (!link || !scope) return this.send(this.words.disconnected);
-    const lines: string[] = [];
+    if (!link || !scope) return this.send(notification('disconnected', this.words));
+    const lines: Message[] = [];
     for (const t of link.index.tasks.values()) {
       if (!scope.current()) continue;
-      const paused = t.goal === 'paused' && !t.waiting && t.status.type === 'idle';
-      if (t.waiting) await this.requests(t, scope.current, true);
       const phase = t.summary().phase;
       const state = (
         {
@@ -253,69 +299,73 @@ export class Board {
           idle: 'idle',
         } as const
       )[phase];
-      lines.push(this.words[state] + '\n' + this.label(t));
-      if (paused && this.ctx.prefs.resume && t.turnId) {
-        const info = await inspectTask(link.rpc, t.threadId);
-        if (
-          info.data.goal &&
-          info.goal?.status === 'paused' &&
-          info.turn.id === t.turnId &&
-          info.thread.cwd === t.cwd &&
-          scope.current()
-        ) {
-          const key = fingerprint(t.scope, t.threadId, t.turnId, info.data.goal);
-          if (![...this.cards.values()].some((c) => c.offer.key === key)) {
-            const old = this.ctx.receipts.find((r) => r.key === key);
-            if (old && !old.message && Date.now() - old.at > 300000)
-              this.ctx.receipts.splice(this.ctx.receipts.indexOf(old), 1);
-            if (this.reserve(key))
-              await this.present({
-                task: t,
-                turn: t.turnId,
-                key,
-                goal: info.data.goal,
-                expires: Date.now() + 300000,
-              });
-          }
-        }
-      }
+      lines.push(join(' · ', styled(this.words[state]), this.label(t)));
       if (lines.length === 10) {
         if (!scope.current()) return;
-        await this.send(this.words.status + '\n\n' + lines.join('\n\n'));
+        await this.send(summary(lines, this.words.status));
         lines.length = 0;
       }
     }
     if (scope.current() && (lines.length || !link.index.tasks.size))
       await this.send(
-        lines.length ? this.words.status + '\n\n' + lines.join('\n\n') : this.words.empty,
+        lines.length ? summary(lines, this.words.status) : notification('empty', this.words),
       );
+    for (const t of link.index.tasks.values()) {
+      if (!scope.current()) return;
+      if (t.waiting) await this.requests(t, scope.current, true);
+      else await this.offerResume(t, link, scope.current);
+    }
   }
   async handle(u: Update) {
     const c = this.ctx;
     if (!c.current() || privateSender(u) !== c.owner || this.processing) return;
     const callback = u.callback_query;
+    const target = callback?.message ?? u.message?.reply_to_message;
+    const card = target && this.cards.get(target.message_id);
+    const refresh =
+      callback?.data === 'status' && callback.message?.from?.id === c.bot && c.prefs.status;
+    const value = card?.interactive && answer(card, u, c.bot);
     if (callback)
-      void c.api.call('answerCallbackQuery', { callback_query_id: callback.id }).catch(() => {});
+      void c.api
+        .call('answerCallbackQuery', {
+          callback_query_id: callback.id,
+          ...(!refresh &&
+            (!value || !card || !stillCurrent(card.offer, Date.now())) && {
+              text: this.words.closed,
+            }),
+        })
+        .catch(() => {});
     if (
-      u.message?.text === '/status' &&
-      !u.message.reply_to_message &&
-      Math.abs(Date.now() - u.message.date * 1000) < 60000
+      refresh ||
+      (u.message?.text === '/status' &&
+        !u.message.reply_to_message &&
+        Math.abs(Date.now() - u.message.date * 1000) < 60000)
     ) {
       await this.status();
       return;
     }
-    const id = callback?.message?.message_id ?? u.message?.reply_to_message?.message_id;
-    const card = id && this.cards.get(id);
-    if (!card) return;
-    const value = answer(card, u, c.bot);
-    if (!value) return;
+    if (!card || !value) {
+      if (
+        !card &&
+        u.message?.text &&
+        target?.from?.id === c.bot &&
+        target.chat.id === c.owner &&
+        Math.abs(Date.now() - u.message.date * 1000) < 60000
+      )
+        await this.send(notification('closed', this.words), u.message.message_id);
+      return;
+    }
     this.processing = true;
     this.cards.delete(card.message);
     const o = card.offer;
-    let outcome = this.words.closed;
+    let outcome: Result = 'closed';
     try {
       const link = sharedDesktop.connection();
-      if (!link || !stillCurrent(o, Date.now())) return;
+      if (link?.index.tasks.get(o.task.threadId) !== o.task || !pending(o, Date.now())) return;
+      if (Date.now() >= o.expires) {
+        outcome = 'expired';
+        return;
+      }
       const answers = [...card.answers, value];
       const more =
         o.prompt && 'questions' in o.prompt && answers.length < o.prompt.questions.length;
@@ -344,25 +394,29 @@ export class Board {
       if (verified) {
         if (more) {
           await this.present(o, answers);
-          outcome = this.words.next;
-        } else if (o.goal) outcome = this.words.resumed;
+          outcome = 'next';
+        } else if (o.goal) outcome = 'resumed';
         else if (o.prompt && 'decisions' in o.prompt) {
-          const label =
-            value === 'accept' && o.prompt.kind === 'permission'
-              ? this.words.grant
-              : this.words[value as 'accept' | 'decline' | 'cancel'];
-          outcome = this.words.resolved + ' · ' + label;
-        } else outcome = this.words.resolved;
-      } else outcome = this.words.check;
+          outcome =
+            value === 'accept'
+              ? o.prompt.kind === 'permission'
+                ? 'granted'
+                : 'accepted'
+              : value === 'decline'
+                ? 'declined'
+                : 'cancelled';
+        } else outcome = 'resolved';
+      } else outcome = 'check';
     } catch {
-      outcome = this.words.check;
+      outcome = 'check';
     } finally {
       try {
         await this.retire(
           card.message,
           c.current()
-            ? outcomeMessage(card, this.words, c.prefs.details, outcome)
-            : this.words.closed,
+            ? this.result(card, outcome, callback ? value : undefined)
+            : notification('closed', this.words),
+          card.replyOnly,
         );
       } finally {
         this.processing = false;

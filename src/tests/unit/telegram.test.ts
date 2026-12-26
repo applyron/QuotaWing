@@ -4,7 +4,14 @@ import { pairingMatch, deliveryPreferences } from '../../telegram/service';
 import { Board, type Receipt } from '../../telegram/board';
 import { answer, deliver, offers, stillCurrent } from '../../telegram/actions';
 import { tr, en } from '../../telegram/text';
-import { cardMessage, messageParts } from '../../telegram/messages';
+import { join, styled, messageParts, keyboard } from '../../telegram/format';
+import {
+  cardMessage,
+  summary,
+  notification,
+  outcomeMessage,
+  type Result,
+} from '../../telegram/messages';
 import { DesktopTask } from '../../codex/desktop/tasks';
 import { decisionBody, questions } from '../../codex/desktop/prompts';
 import { fingerprint } from '../../codex/desktop/recovery';
@@ -381,7 +388,7 @@ describe('Telegram concurrency', () => {
         from: { ...user, id: owner },
         id: 'cb',
         message: { ...message, chat: { type: 'private', id: owner }, from: bot, message_id: id },
-        data: send.mock.calls[n][3]![0].callback_data,
+        data: send.mock.calls[n][1].buttons![0].callback_data,
       },
     });
     await b.handle(tap(11, 0, 21));
@@ -394,6 +401,8 @@ describe('Telegram concurrency', () => {
     await b.handle(tap(11, 0));
     expect(rpc.respond).toHaveBeenCalledExactlyOnceWith(0, { decision: 'accept' });
     expect(edit).toHaveBeenCalledTimes(2);
+    expect(edit.mock.calls[0][2].text).toBe(tr.closed + '\n📁 other');
+    expect(edit.mock.calls[1][2].text).toBe(tr.accepted + '\n📁 project');
     const restarted = new Board(ctx);
     await restarted.tick();
     expect(send).toHaveBeenCalledTimes(2);
@@ -437,11 +446,12 @@ describe('Telegram concurrency', () => {
 
 it('masks projects, suppresses remote decisions and status in privacy mode without changing preferences', async () => {
   state.active = true;
-  const { t, command } = setup('thread', '/Confidential');
+  const { t, command, resolve } = setup('thread', '/Confidential');
   command('printf TEST_OK');
   state.link = { rpc: {}, index: { scope, tasks: new Map([['thread', t]]) } };
   const api = new BotApi('unused');
   const send = vi.spyOn(api, 'send').mockResolvedValue(11);
+  const edit = vi.spyOn(api, 'closeMessage').mockResolvedValue();
   const prefs = {
     ...initialTelegram,
     details: true,
@@ -461,8 +471,11 @@ it('masks projects, suppresses remote decisions and status in privacy mode witho
   });
   await board.tick();
   expect(send).toHaveBeenCalledTimes(1);
-  expect(send.mock.calls[0][1]).not.toMatch(/Confidential|TEST_OK|printf/);
-  expect(send.mock.calls[0][3]).toBeUndefined();
+  expect(send.mock.calls[0][1].text).not.toMatch(/Confidential|TEST_OK|printf|#/);
+  expect(send.mock.calls[0][1].buttons).toBeUndefined();
+  resolve();
+  await board.tick();
+  expect(edit).toHaveBeenCalledExactlyOnceWith(20, 11, styled(tr.closed));
   expect(masked).toMatchObject({ status: false, resume: false, details: false });
   expect(deliveryPreferences(prefs, false)).toMatchObject({
     status: true,
@@ -481,6 +494,85 @@ describe('Telegram notification content', () => {
       answers: [] as string[],
     };
   }
+  it('puts short choices only in the keyboard and keeps written replies tied to their question', async () => {
+    const { t, ask } = setup('secret-id', '/projects/🧪 <Alpha> & Beta');
+    ask();
+    const api = new BotApi('unused');
+    const request = vi.spyOn(api, 'call').mockResolvedValue({ message_id: 7 });
+    const content = cardMessage(cardFor(t), tr, true);
+    await api.send(20, content, true);
+    expect(content.text).not.toMatch(/Blue|Green|#|secret-id/);
+    expect(content.text).toContain('🧪 <Alpha> & Beta');
+    expect(
+      content.entities.map(({ type, offset, length }) => [
+        type,
+        content.text.slice(offset, offset + length),
+      ]),
+    ).toEqual([
+      ['bold', tr.question],
+      ['blockquote', 'Choose color?'],
+      ['italic', expect.stringContaining(tr.deadline)],
+    ]);
+    expect(request).toHaveBeenCalledWith(
+      'sendMessage',
+      expect.objectContaining({
+        text: content.text,
+        entities: content.entities,
+        protect_content: true,
+        disable_notification: true,
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: 'Blue', callback_data: 'random.0' },
+              { text: 'Green', callback_data: 'random.1' },
+            ],
+          ],
+          force_reply: true,
+        },
+      }),
+    );
+    await api.closeMessage(20, 7, styled(tr.closed));
+    expect(request).toHaveBeenLastCalledWith(
+      'editMessageText',
+      expect.objectContaining({
+        text: tr.closed,
+        entities: [{ type: 'bold', offset: 0, length: tr.closed.length }],
+        reply_markup: { inline_keyboard: [] },
+      }),
+    );
+  });
+  it('keeps the command literal, with distinct actions and no written approval', () => {
+    const { t, command } = setup();
+    const cmd = 'printf "<b>✅ & test</b>"\ncat ./file';
+    command(cmd);
+    const msg = cardMessage(cardFor(t), tr, true);
+    const pre = msg.entities.find((e) => e.type === 'pre')!;
+    expect(msg.text.slice(pre.offset, pre.offset + pre.length)).toBe(cmd);
+    expect(keyboard(msg)).toEqual({
+      inline_keyboard: [
+        [{ text: tr.accept, style: 'success', callback_data: 'random.0' }],
+        [{ text: tr.cancel, style: 'danger', callback_data: 'random.1' }],
+      ],
+    });
+  });
+  it('keeps formatting and controls on the right parts of a large notification', () => {
+    const body = join('\n', ...Array.from({ length: 221 }, (_, i) => styled('🧪' + i, 'code')));
+    const buttons = [{ text: 'select', callback_data: 'abc' }];
+    const parts = messageParts({ ...body, buttons, forceReply: true });
+    expect(parts.map((p) => p.text).join('')).toBe(body.text);
+    expect(
+      parts.flatMap((p) => p.entities.map((e) => p.text.slice(e.offset, e.offset + e.length))),
+    ).toEqual(body.text.split('\n'));
+    expect(parts.every((p) => p.entities.length <= 90)).toBe(true);
+    expect(parts.slice(0, -1).every((p) => !keyboard(p))).toBe(true);
+    expect(keyboard(parts.at(-1)!)).toMatchObject({
+      inline_keyboard: [buttons],
+      force_reply: true,
+    });
+    expect(summary([styled(tr.done), styled(tr.done)], tr.status).text).toBe(
+      tr.status + '\n\n' + tr.done + ' ×2',
+    );
+  });
   it('displays long questions, maps numbered taps to original labels and accepts free replies', async () => {
     const { t, params, thread, turn } = setup('thread', '/projects/team_name');
     const title = 'Bu sürümü doğrulamak için hangi paketi kullanalım? ' + 'Ayrıntı · '.repeat(18);
@@ -503,8 +595,7 @@ describe('Telegram notification content', () => {
     const card = cardFor(t);
     const { text, buttons } = cardMessage(card, tr, true);
     for (const token of [
-      'Proje · team_name',
-      'Görev #',
+      '📁 team_name',
       title,
       '1. ' + options[0],
       '2. ' + options[1],
@@ -512,6 +603,7 @@ describe('Telegram notification content', () => {
       tr.deadline,
     ])
       expect(text).toContain(token);
+    expect(text).not.toContain('#');
     expect(buttons?.map((b) => b.text)).toEqual(['1. seçenek', '2. seçenek']);
     const selected = answer(
       card,
@@ -562,6 +654,7 @@ describe('Telegram notification content', () => {
     expect(second.text).toContain('Release notes?');
     expect(second.text).toContain(en.reply);
     expect(second.buttons).toEqual([]);
+    expect(keyboard(second)).toEqual({ force_reply: true });
   });
   it('handles multiple files, moves and a grant root without sharing diffs', () => {
     const { t, params, prompt } = setup();
@@ -618,61 +711,292 @@ describe('Telegram notification content', () => {
   });
   it('splits long bodies without losing text or cutting a surrogate pair', () => {
     const raw = 'a'.repeat(3999) + '🙂' + 'b'.repeat(4800);
-    const chunks = messageParts(raw);
-    expect(chunks.join('')).toBe(raw);
-    expect(chunks.every((c) => c.length <= 4000 && c.isWellFormed())).toBe(true);
+    const chunks = messageParts(styled(raw, 'pre'));
+    expect(chunks.map((part) => part.text).join('')).toBe(raw);
+    expect(chunks.every(({ text }) => text.length <= 4000 && text.isWellFormed())).toBe(true);
   });
 });
 
-it('reissues an expired unanswered request only after /status and rejects the original button', async () => {
-  const { t, ask } = setup();
-  ask();
-  state.active = true;
-  const rpc = { respond: vi.fn(), request: vi.fn() };
-  state.link = { rpc, index: { scope, tasks: new Map([['thread', t]]) } };
-  const api = new BotApi('unused');
-  let id = 100;
-  const send = vi.spyOn(api, 'send').mockImplementation(async () => ++id);
-  const edit = vi.spyOn(api, 'closeMessage').mockResolvedValue();
-  vi.spyOn(api, 'call').mockResolvedValue(true);
-  const b = new Board({
-    api,
-    bot: 30,
-    owner: 20,
-    prefs: { ...initialTelegram, details: true, status: true },
-    current: () => true,
-    save: vi.fn(),
-    text: () => tr,
-    receipts: [],
-  });
-  const time = vi.spyOn(Date, 'now').mockReturnValue(1000000);
-  try {
-    await b.tick();
-    expect(send.mock.calls[0][1]).toContain('Choose color?');
-    time.mockReturnValue(1300001);
-    await b.tick();
-    expect(edit.mock.calls[0][2]).toContain('/status');
-    expect(edit.mock.calls[0][2]).toContain('Choose color?');
-    expect(send).toHaveBeenCalledOnce();
-    await b.handle({ update_id: 80, message: { ...message, text: '/status', date: 1300 } });
-    expect(send.mock.calls[1][1]).toContain('Choose color?');
-    expect(send.mock.calls[1][3]![0].callback_data).not.toEqual(
-      send.mock.calls[0][3]![0].callback_data,
+it.each(['button', '/status'])(
+  'refreshes expired requests via %s and rejects original buttons',
+  async (via) => {
+    const { t, ask } = setup();
+    ask();
+    state.active = true;
+    const rpc = { respond: vi.fn(), request: vi.fn() };
+    state.link = { rpc, index: { scope, tasks: new Map([['thread', t]]) } };
+    const api = new BotApi('unused');
+    let id = 100;
+    const send = vi.spyOn(api, 'send').mockImplementation(async () => ++id);
+    const edit = vi.spyOn(api, 'closeMessage').mockResolvedValue();
+    vi.spyOn(api, 'call').mockResolvedValue(true);
+    const b = new Board({
+      api,
+      bot: 30,
+      owner: 20,
+      prefs: { ...initialTelegram, details: true, status: true },
+      current: () => true,
+      save: vi.fn(),
+      text: () => tr,
+      receipts: [],
+    });
+    const time = vi.spyOn(Date, 'now').mockReturnValue(1000000);
+    try {
+      await b.tick();
+      expect(send.mock.calls[0][1].text).toContain('Choose color?');
+      time.mockReturnValue(1300001);
+      await b.tick();
+      expect(edit.mock.calls[0][2].text).toContain(tr.expired);
+      expect(edit.mock.calls[0][2].text).toContain('Choose color?');
+      expect(send).toHaveBeenCalledOnce();
+      const refresh = edit.mock.calls[0][2].buttons!;
+      expect(refresh).toEqual([{ text: tr.refresh, callback_data: 'status', style: 'primary' }]);
+      await b.handle(
+        via === 'button'
+          ? {
+              update_id: 80,
+              callback_query: {
+                from: user,
+                id: 'refresh',
+                message: { ...message, from: bot, message_id: 101 },
+                data: refresh[0].callback_data,
+              },
+            }
+          : { update_id: 80, message: { ...message, text: '/status', date: 1300 } },
+      );
+      expect(send.mock.calls[2][1].text).toContain('Choose color?');
+      expect(send.mock.calls[2][1].buttons![0].callback_data).not.toEqual(
+        send.mock.calls[0][1].buttons![0].callback_data,
+      );
+      expect(send.mock.calls[1][1].text).toContain(tr.status);
+      await b.handle({
+        update_id: 81,
+        callback_query: {
+          from: user,
+          id: 'cb',
+          message: { ...message, from: bot, message_id: 101 },
+          data: send.mock.calls[0][1].buttons![0].callback_data,
+        },
+      });
+      expect(rpc.request).not.toHaveBeenCalled();
+      await b.tick();
+      expect(send).toHaveBeenCalledTimes(3);
+    } finally {
+      time.mockRestore();
+    }
+  },
+);
+
+describe('Telegram message lifecycle', () => {
+  it.each([tr, en])(
+    'formats every notice and final state without repeating private contents ($status)',
+    (w) => {
+      const { t, command } = setup('hidden-thread', '/work/Example');
+      command();
+      const card = {
+        offer: offers(t, Date.now())[0],
+        answers: [],
+        message: 12,
+        nonce: 'random',
+        created: Date.now(),
+      };
+      const results: Result[] = [
+        'closed',
+        'expired',
+        'next',
+        'resolved',
+        'check',
+        'accepted',
+        'declined',
+        'cancelled',
+        'granted',
+        'resumed',
+      ];
+      const notices = [
+        'question',
+        'approval',
+        'done',
+        'paused',
+        'error',
+        'quota',
+        'account',
+        'lost',
+        'disconnected',
+        'paired',
+        'test',
+        'empty',
+        'closed',
+      ] as const;
+      for (const event of notices) {
+        const message = notification(event, w);
+        expect(message.text.split('\n')[0]).toBe(w[event]);
+        expect(message.entities[0]).toEqual({ type: 'bold', offset: 0, length: w[event].length });
+        expect(message.text).not.toContain('#');
+        expect(keyboard(message)).toBeUndefined();
+      }
+      for (const result of results) {
+        const message = outcomeMessage(card, w, true, result, false);
+        expect(message.text).toBe(
+          [w[result], '📁 Example', result === 'check' && w.checkHelp].filter(Boolean).join('\n'),
+        );
+        expect(message.entities).toEqual([{ type: 'bold', offset: 0, length: w[result].length }]);
+        expect(keyboard(message)).toBeUndefined();
+        expect(outcomeMessage(card, w, false, result, false).text).not.toMatch(
+          /Example|hidden-thread|#|Choose color/,
+        );
+      }
+    },
+  );
+
+  it('quotes only the actual question and confirmed button, including the current page of a series', () => {
+    const { t, prompt } = setup();
+    const choice = 'Yayımla, kurulumu bana bırak';
+    prompt('item/tool/requestUserInput', {
+      questions: [
+        { id: 'a', question: 'İlk soru?', isSecret: false, isOther: true, options: null },
+        {
+          id: 'b',
+          question: 'Arka plan. '.repeat(25) + 'Sürümü yayımlayayım mı?',
+          isSecret: false,
+          isOther: true,
+          options: [{ label: choice }],
+        },
+      ],
+    });
+    const card = {
+      offer: offers(t, Date.now())[0],
+      answers: ['private'],
+      message: 7,
+      nonce: 'n',
+      created: Date.now(),
+    };
+    const receipt = outcomeMessage(card, tr, true, 'resolved', false, choice);
+    expect(receipt.text).toBe(tr.resolved + '\n📁 project\n\nSürümü yayımlayayım mı?\n↳ ' + choice);
+    expect(receipt.entities.map((e) => e.type)).toEqual(['bold', 'blockquote', 'bold']);
+    expect(keyboard(receipt)).toBeUndefined();
+    expect(outcomeMessage(card, tr, false, 'resolved', true, choice)).toEqual(styled(tr.resolved));
+    expect(outcomeMessage(card, tr, true, 'check', true, choice).text).not.toContain(choice);
+    expect(outcomeMessage(card, tr, true, 'resolved', true, 'private').text).not.toContain(
+      'private',
     );
-    expect(send.mock.calls[2][1]).toContain(tr.status);
+  });
+
+  it('shortens a long question without repeating the written reply', async () => {
+    const { t, prompt, resolve } = setup();
+    prompt('item/tool/requestUserInput', {
+      questions: [
+        {
+          id: 'detail',
+          isSecret: false,
+          isOther: true,
+          question: 'Question '.repeat(900),
+          options: null,
+        },
+      ],
+    });
+    state.active = true;
+    const rpc = {
+      respond: vi.fn(resolve),
+      request: vi.fn(async (m: string) =>
+        m === 'account/read' ? { userId: 'me', account: { type: 'chatgpt' } } : { accountId: 'w' },
+      ),
+    };
+    state.link = { rpc, index: { scope, tasks: new Map([['thread', t]]) } };
+    const api = new BotApi('unused');
+    let id = 10;
+    const call = vi
+      .spyOn(api, 'call')
+      .mockImplementation(async (method) =>
+        method === 'sendMessage' ? { message_id: ++id } : true,
+      );
+    const b = new Board({
+      api,
+      owner: 20,
+      bot: 30,
+      prefs: { ...initialTelegram, details: true },
+      current: () => true,
+      text: () => tr,
+      save: vi.fn(),
+      receipts: [],
+    });
+    await b.tick();
+    const parts = call.mock.calls.map(([, body]) => body!);
+    expect(parts.length).toBeGreaterThan(2);
+    expect(
+      parts.slice(0, -1).every((p) => !p.reply_markup && !String(p.text).includes(tr.question)),
+    ).toBe(true);
+    expect(
+      parts
+        .slice(0, -1)
+        .map((p) => p.text)
+        .join(''),
+    ).toContain('Question '.repeat(900));
+    expect(parts.at(-1)).toMatchObject({
+      reply_markup: { force_reply: true },
+      reply_parameters: { message_id: 11 },
+      text: expect.stringContaining(tr.question),
+    });
     await b.handle({
-      update_id: 81,
-      callback_query: {
-        from: user,
-        id: 'cb',
-        message: { ...message, from: bot, message_id: 101 },
-        data: send.mock.calls[0][3]![0].callback_data,
+      update_id: 123,
+      message: {
+        ...message,
+        date: Math.floor(Date.now() / 1000),
+        text: 'private reply',
+        reply_to_message: { ...message, from: bot, message_id: id },
       },
     });
-    expect(rpc.request).not.toHaveBeenCalled();
+    expect(rpc.respond).toHaveBeenCalledExactlyOnceWith(0, {
+      answers: { detail: { answers: ['private reply'] } },
+    });
+    expect(call).toHaveBeenLastCalledWith(
+      'editMessageText',
+      expect.objectContaining({
+        message_id: id,
+        text: tr.resolved + '\n📁 project\n\n' + 'Question '.repeat(9).trimEnd() + '…',
+        reply_markup: { inline_keyboard: [] },
+      }),
+    );
+  });
+
+  it('attaches the resume button to a verified pause without requiring a status command', async () => {
+    const { t, thread, turn } = setup();
+    const goal = { status: 'paused', createdAt: 10, objective: 'private' };
+    state.active = true;
+    const rpc = {
+      request: vi.fn(async (m: string) => {
+        if (m === 'thread/read') return { thread: { ...thread, status: t.status } };
+        if (m === 'thread/turns/list') return { data: [{ ...turn, status: 'interrupted' }] };
+        return { goal };
+      }),
+    };
+    state.link = { rpc, index: { scope, tasks: new Map([['thread', t]]) } };
+    const api = new BotApi('unused');
+    const send = vi.spyOn(api, 'send').mockResolvedValue(11);
+    const edit = vi.spyOn(api, 'closeMessage').mockResolvedValue();
+    const b = new Board({
+      api,
+      owner: 20,
+      bot: 30,
+      prefs: { ...initialTelegram, details: true, status: true, resume: true, events: ['paused'] },
+      current: () => true,
+      text: () => tr,
+      save: vi.fn(),
+      receipts: [],
+    });
     await b.tick();
-    expect(send).toHaveBeenCalledTimes(3);
-  } finally {
-    time.mockRestore();
-  }
+    t.operation = 'interrupted';
+    t.status = { type: 'idle' };
+    t.goal = 'paused';
+    await b.tick();
+    expect(send).toHaveBeenCalledOnce();
+    const content = send.mock.calls[0][1];
+    expect(content.text).not.toMatch(/private|#|\/status/);
+    expect(content.buttons).toEqual([
+      { text: tr.resume, style: 'primary', callback_data: expect.any(String) },
+    ]);
+    t.goal = 'active';
+    await b.tick();
+    expect(edit.mock.calls[0][2].text).toBe(tr.closed + '\n📁 project');
+    expect(rpc.request).not.toHaveBeenCalledWith('thread/goal/set', expect.anything());
+  });
 });

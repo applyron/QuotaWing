@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { keyboard, type Message } from './format';
 
 export const botToken = /^\d{5,16}:[a-zA-Z0-9_-]{30,80}$/;
 const id = z.int().positive();
@@ -97,29 +98,27 @@ export class BotApi {
     });
     return z.array(z.object({ update_id: z.int().nonnegative() }).loose()).parse(batch);
   }
-  async send(
-    owner: number,
-    text: string,
-    quiet: boolean,
-    buttons: { text: string; callback_data: string }[] = [],
-  ) {
+  async send(owner: number, content: Message, quiet: boolean, replyTo?: number) {
     const m = await this.call('sendMessage', {
       chat_id: owner,
-      text,
+      text: content.text,
+      entities: content.entities,
       disable_notification: quiet,
       protect_content: true,
       link_preview_options: { is_disabled: true },
-      reply_markup: buttons.length ? { inline_keyboard: buttons.map((b) => [b]) } : undefined,
+      reply_parameters: replyTo ? { message_id: replyTo } : undefined,
+      reply_markup: keyboard(content),
     });
     return z.object({ message_id: id }).parse(m).message_id;
   }
-  async closeMessage(owner: number, message: number, text: string) {
+  async closeMessage(owner: number, message: number, content: Message) {
     await this.call('editMessageText', {
       chat_id: owner,
       message_id: message,
-      text,
+      text: content.text,
+      entities: content.entities,
       link_preview_options: { is_disabled: true },
-      reply_markup: { inline_keyboard: [] },
+      reply_markup: keyboard(content) ?? { inline_keyboard: [] },
     });
   }
 }

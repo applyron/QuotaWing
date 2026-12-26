@@ -15,6 +15,7 @@ import {
   type TelegramAction,
 } from '../types/telegram';
 import { BotApi, botToken, privateSender, TelegramFault, update } from './api';
+import { notification } from './messages';
 import { Board } from './board';
 import { tr, en } from './text';
 
@@ -220,7 +221,7 @@ class Telegram {
             this.state = 'connected';
             this.board = this.createBoard(api);
             this.scan(api);
-            await api.send(owner, words().paired, true);
+            await api.send(owner, notification('paired', words()), true);
           } else await this.board?.handle(u);
         }
       } catch (e) {
@@ -303,7 +304,7 @@ class Telegram {
       } else if (action.type === 'disconnect') {
         await this.disable();
       } else if (action.type === 'test' && this.api && d.owner) {
-        await this.api.send(d.owner, words().test, d.prefs.quiet);
+        await this.api.send(d.owner, notification('test', words()), d.prefs.quiet);
         this.state = 'tested';
       } else if (action.type === 'connect' && d.bot && !this.api) await this.connect();
       else if (action.type === 'prefs' && d.owner) {
