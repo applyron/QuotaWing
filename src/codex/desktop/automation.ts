@@ -5,6 +5,8 @@ import { automationOff, type Automation } from '../../types/config';
 import type { AutomationStatus } from '../../types/desktop';
 import { getQuitIntent } from '../../utils/quitIntent';
 import { logger } from '../../utils/logger';
+import { latestSwitchCompletedAfter } from '../codexStore/switchTransactionRepository';
+import { threadSchema } from './tasks';
 import { preferenceKey } from '../accountPreferences';
 import { CodexAccountStore as store } from '../codexAccountStore';
 import { getCodexRecordIdentityKey } from '../codexIdentity';
@@ -56,6 +58,9 @@ const journal = z.object({
 type Journal = z.infer<typeof journal>;
 type Link = NonNullable<ReturnType<SharedDesktop['connection']>>;
 type State = AutomationStatus['state'];
+// These identifiers can show a reminder, never initiate a task or an account switch.
+const reminder = checkpointSchema.pick({ thread: true, project: true, turn: true });
+const reminderKey = 'desktop.taskReview';
 const key = 'desktop.recovery';
 const strict = { strict: true };
 const read = () => journal.nullable().parse(getLocalCodexSetting(key, null, strict));
@@ -136,6 +141,7 @@ export class DesktopAutomation {
     needsReview: false,
   };
   private notified = '';
+  private nextReviewRead = 0;
   private retryAfter = 0;
   private observed = '';
   constructor(
@@ -164,10 +170,10 @@ export class DesktopAutomation {
   }
   async dismiss() {
     if (this.running || (await readPendingCodexActivation())) return;
-    if (read()?.phase === 'review') {
-      save(null);
-      this.configure(this.options);
-    }
+    if (this.running) return;
+    if (read()?.phase === 'review') save(null);
+    setLocalCodexSetting(reminderKey, [], strict);
+    this.configure(this.options);
   }
   private schedule() {
     if (this.timer) return;
@@ -203,6 +209,64 @@ export class DesktopAutomation {
     this.status.needsReview = true;
     this.report('review', true);
   }
+  private reminders() {
+    return reminder.array().parse(getLocalCodexSetting(reminderKey, [], strict) ?? []);
+  }
+  private async reconcileReminders(link: Link, notices: z.infer<typeof reminder>[], gen: number) {
+    const pending = [];
+    const checkUnloaded = Date.now() >= this.nextReviewRead;
+    if (checkUnloaded) this.nextReviewRead = Date.now() + 60000;
+    for (const mark of notices) {
+      const live = link.index.tasks.get(mark.thread);
+      if (live) {
+        if (
+          live.turnId &&
+          live.turnId !== mark.turn &&
+          fingerprint(live.cwd) === mark.project &&
+          !live.waiting &&
+          (live.operation === 'inProgress' || live.operation === 'completed')
+        )
+          continue;
+      } else if (checkUnloaded && !criticalPeriod(link.sample, Date.now())) {
+        // A finished conversation may be unloaded after the user reopens Codex.
+        // Read its history without attaching it or sending a turn.
+        try {
+          const threadId = mark.thread;
+          const { thread } = z
+            .object({ thread: threadSchema })
+            .parse(await link.rpc.request('thread/read', { threadId, includeTurns: false }));
+          if (
+            thread.id === threadId &&
+            fingerprint(thread.cwd) === mark.project &&
+            thread.status.type === 'notLoaded'
+          ) {
+            const {
+              data: [last],
+            } = z.object({ data: threadSchema.shape.turns.unwrap().length(1) }).parse(
+              await link.rpc.request('thread/turns/list', {
+                threadId,
+                limit: 1,
+                itemsView: 'full',
+                sortDirection: 'desc',
+              }),
+            );
+            if (last.status === 'completed' && last.id !== mark.turn) continue;
+          }
+        } catch {
+          // Missing history keeps the reminder, not a block on other accounts.
+        }
+      }
+      pending.push(mark);
+    }
+    if (
+      pending.length !== notices.length &&
+      gen === this.generation &&
+      this.desktop.connection()?.index === link.index
+    ) {
+      setLocalCodexSetting(reminderKey, pending, strict);
+      this.status.needsReview = pending.length > 0;
+    }
+  }
   private async tick() {
     const opts = this.options;
     const gen = this.generation;
@@ -210,40 +274,42 @@ export class DesktopAutomation {
     if (!opts.autoSwitch && !opts.recoverOnRestart) return;
     const log = read();
     if (log?.phase === 'review') {
-      // A previous version could stop recovery on a late command even after
-      // users had continued every thread. Never replay a reviewed turn.
-      if (
-        link?.index.complete &&
-        log.target &&
-        log.tasks.length &&
-        log.tasks.every((task) => {
-          const live = link.index.tasks.get(task.thread);
-          return (
-            live &&
-            live.turnId &&
-            live.turnId !== task.turn &&
-            fingerprint(live.cwd) === task.project &&
-            !live.waiting &&
-            (live.operation === 'inProgress' || live.operation === 'completed')
-          );
-        })
-      ) {
+      // Only a verified switch that reached task restoration can be separated
+      // from a task warning. An uncertain activation or interruption still blocks.
+      if (link?.index.complete && log.target && log.tasks.some((t) => t.stage !== 'saved')) {
         const active = await store.getActiveAccount();
         if (
           active &&
-          fingerprint(preferenceKey(active)) === log.target &&
           identity(link, active) &&
           !(await readPendingCodexActivation()) &&
           this.generation === gen &&
-          this.desktop.connection()?.index === link.index
+          this.desktop.connection()?.index === link.index &&
+          (fingerprint(preferenceKey(active)) === log.target ||
+            latestSwitchCompletedAfter(active.id, log.at))
         ) {
+          const previous = this.reminders();
+          for (const task of log.tasks) {
+            if (task.stage === 'natural') continue;
+            const mark = reminder.parse(task);
+            if (!previous.some((t) => t.thread === mark.thread && t.turn === mark.turn))
+              previous.push(mark);
+          }
+          // Save first so a restart cannot lose the notice. Never replay old requests.
+          setLocalCodexSetting(reminderKey, previous, strict);
           save(null);
+          this.nextReviewRead = 0;
           this.configure(opts);
           return;
         }
       }
       this.status.needsReview = true;
       return this.report('review', true);
+    }
+    const reminders = this.reminders();
+    this.status.needsReview = reminders.length > 0;
+    if (reminders.length && link?.index.complete) {
+      await this.reconcileReminders(link, reminders, gen);
+      if (this.generation !== gen || this.desktop.connection()?.index !== link.index) return;
     }
     if (log?.phase === 'waitingQuota') {
       if (opts.autoSwitch) await this.resumeWhenAvailable(log, gen);

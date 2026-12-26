@@ -66,6 +66,9 @@ describe('persistent switch replay authority', () => {
       now: 1,
     });
     storage.closeCodexStore();
+    expect(repository.latestSwitchCompletedAfter('target', 0)).toBe(true);
+    expect(repository.latestSwitchCompletedAfter('target', 1)).toBe(false);
+    expect(repository.latestSwitchCompletedAfter('other', 0)).toBe(false);
     expect(repository.readCodexSwitchTransaction('tx-stored')).toEqual({
       targetAccountRef: 'target',
       result: { code: 'completed' },

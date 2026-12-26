@@ -67,6 +67,9 @@ export function TaskList() {
           {t(`settings.recovery.status.${recovery.state}`)}
         </p>
       )}
+      {recovery?.needsReview && recovery.state !== 'review' && (
+        <p className="mt-2 text-sm">{t('settings.recovery.taskReview')}</p>
+      )}
       {tasks.length > 0 && (
         <ul className="mt-3 max-h-60 divide-y overflow-auto border-t">
           {tasks.map((task, index) => (

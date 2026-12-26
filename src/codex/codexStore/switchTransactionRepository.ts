@@ -40,6 +40,18 @@ export function readCodexSwitchTransaction(
   }
 }
 
+// A user may have selected another account while a previous recovery was under review.
+export function latestSwitchCompletedAfter(accountId: string, after: number) {
+  const row = getCodexDbConnection()
+    .orm.select()
+    .from(codexSwitchTransactions)
+    .orderBy(sql`${codexSwitchTransactions.createdAt} DESC`)
+    .limit(1)
+    .get();
+  if (!row || row.createdAt <= after || row.targetAccountRef !== accountId) return false;
+  return JSON.parse(row.resultJson)?.code === 'completed';
+}
+
 export function writeCodexSwitchTransaction(input: {
   transactionId: string;
   targetAccountRef: string;

@@ -18,6 +18,10 @@ const fixture = vi.hoisted(() => ({
   acquireSwitch: vi.fn(),
   interruptReply: vi.fn(),
   confirmation: vi.fn(),
+  laterSwitch: vi.fn(),
+}));
+vi.mock('../../codex/codexStore/switchTransactionRepository', () => ({
+  latestSwitchCompletedAfter: fixture.laterSwitch,
 }));
 vi.mock('../../codex/codexAuthOperationLock', () => ({
   runWithCodexAuthOperationLock: (run: () => unknown) => run(),
@@ -531,6 +535,102 @@ it('does not replay an unrecognized command or strand independent threads in rev
   }
   desktop.onActivity?.();
   await vi.waitFor(() => expect(fixture.data.get('desktop.recovery')).toBeNull());
+  await vi.waitFor(() => expect(fixture.data.get('desktop.taskReview')).toEqual([]));
   expect(starts).toHaveLength(1);
   expect(fixture.switch).toHaveBeenCalledOnce();
+});
+
+it('keeps a task warning without blocking the next rotation after a verified manual switch', async () => {
+  const { rows, start, tasks, desktop, starts, signal, automation } = scenario();
+  const at = Date.now() - 60000;
+  const old = {
+    phase: 'review',
+    source: 'previous',
+    target: 'other',
+    transaction: 'old',
+    instance: '9/8/7',
+    manual: '',
+    at,
+    tasks: ['one', 'two'].map((thread) => ({
+      thread,
+      project: fingerprint('/projects/' + thread),
+      turn: 'turn-' + thread,
+      goal: null,
+      goalStatus: null,
+      step: null,
+      safe: true,
+      waiting: false,
+      stage: thread === 'one' ? 'review' : 'natural',
+    })),
+  };
+  fixture.data.set('desktop.recovery', old);
+  fixture.active.mockResolvedValue(rows[0]);
+  tasks.delete('two');
+  fixture.laterSwitch.mockReturnValue(false);
+  start(94);
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('review'));
+  expect(fixture.data.get('desktop.recovery')).toEqual(old);
+  expect(fixture.laterSwitch).toHaveBeenCalledWith('a', at);
+  fixture.laterSwitch.mockReturnValue(true);
+  desktop.onActivity?.();
+  await vi.waitFor(() =>
+    expect(desktop.automationStatus?.()).toMatchObject({ state: 'ready', needsReview: true }),
+  );
+  expect(fixture.data.get('desktop.recovery')).toBeNull();
+  expect(fixture.data.get('desktop.taskReview')).toEqual([
+    { thread: 'one', project: fingerprint('/projects/one'), turn: 'turn-one' },
+  ]);
+  expect(starts).toEqual([]);
+  expect(fixture.switch).not.toHaveBeenCalled();
+  await automation.dismiss();
+  await vi.waitFor(() =>
+    expect(desktop.automationStatus?.()).toMatchObject({ state: 'ready', needsReview: false }),
+  );
+  expect(fixture.data.get('desktop.taskReview')).toEqual([]);
+  rows[0].snapshot.quota.primary.usedPercent = 95;
+  fixture.active.mockResolvedValue({ ...rows[2], isActive: true });
+  tasks.get('one')!.turnId = 'new-one';
+  desktop.onActivity?.();
+  await vi.waitFor(() => expect(fixture.switch).toHaveBeenCalledOnce());
+});
+
+it('keeps quota monitoring active while a failed turn is awaiting review', async () => {
+  const { rows, start, desktop, tasks, signal, starts } = scenario();
+  fixture.data.set('desktop.taskReview', [
+    { thread: 'one', project: fingerprint('/projects/one'), turn: 'old' },
+  ]);
+  const stopped = tasks.get('one')!;
+  stopped.status = { type: 'idle' };
+  stopped.operation = 'failed';
+  start(94);
+  await vi.waitFor(() =>
+    expect(desktop.automationStatus?.()).toMatchObject({ state: 'ready', needsReview: true }),
+  );
+  rows[0].snapshot.quota.primary.usedPercent = 95;
+  desktop.onActivity?.();
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+  expect(starts).toEqual([expect.objectContaining({ threadId: 'two' })]);
+  expect(desktop.automationStatus?.().needsReview).toBe(true);
+});
+
+it('reconciles a completed unloaded turn using only history and never resumes it', async () => {
+  const { start, desktop, tasks, starts } = scenario();
+  const link = desktop.connection()!;
+  const request = vi.spyOn(link.rpc, 'request').mockImplementation(async (method) => {
+    if (method === 'thread/read')
+      return { thread: { id: 'one', cwd: '/projects/one', status: { type: 'notLoaded' } } };
+    if (method === 'thread/turns/list') return { data: [{ id: 'later', status: 'completed' }] };
+    throw Error('unexpected ' + method);
+  });
+  tasks.delete('one');
+  fixture.data.set('desktop.taskReview', [
+    { thread: 'one', project: fingerprint('/projects/one'), turn: 'old' },
+  ]);
+  start(94);
+  await vi.waitFor(() =>
+    expect(desktop.automationStatus?.()).toMatchObject({ state: 'ready', needsReview: false }),
+  );
+  expect(request.mock.calls.map((c) => c[0])).toEqual(['thread/read', 'thread/turns/list']);
+  expect(starts).toEqual([]);
+  expect(fixture.data.get('desktop.taskReview')).toEqual([]);
 });

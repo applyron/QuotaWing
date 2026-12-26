@@ -64,6 +64,9 @@ export function RecoverySettings({
               {t(`codex.recommend.reasons.${status.reason}`)}
             </p>
           )}
+          {status?.needsReview && status.state !== 'review' && (
+            <p>{t('settings.recovery.taskReview')}</p>
+          )}
           {status?.needsReview && (
             <Button
               size="sm"

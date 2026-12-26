@@ -157,6 +157,8 @@ export const enSettings = {
       restartHelp:
         'If ChatGPT closes unexpectedly, try to resume unfinished tasks when it reopens. Automatic account switching works independently.',
       next: 'Next account',
+      taskReview:
+        'Some tasks could not be verified after the previous switch. Check those tasks. Quota monitoring continues.',
       dismiss: 'Reviewed, clear the record',
       status: {
         off: 'Automatic switching and task recovery are off.',

@@ -158,6 +158,8 @@ export const trSettings = {
       restartHelp:
         'ChatGPT beklenmedik şekilde kapanırsa yeniden açıldığında yarım kalan görevleri sürdürmeyi dener. Hesap geçişi için bu ayar gerekmez.',
       next: 'Sıradaki hesap',
+      taskReview:
+        'Önceki geçişten sonra bazı görevlerin devam ettiği doğrulanamadı. Görevleri kontrol edin. Kota takibi sürüyor.',
       dismiss: 'Kontrol ettim, kaydı temizle',
       status: {
         off: 'Otomatik geçiş ve görevleri sürdürme kapalı.',
