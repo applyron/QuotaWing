@@ -26,6 +26,7 @@ import {
   checkpointSchema,
   captureTask,
   confirmInterruption,
+  syncInterruptedCommands,
   fingerprint,
   recoverTask,
 } from './recovery';
@@ -209,6 +210,38 @@ export class DesktopAutomation {
     if (!opts.autoSwitch && !opts.recoverOnRestart) return;
     const log = read();
     if (log?.phase === 'review') {
+      // A previous version could stop recovery on a late command even after
+      // users had continued every thread. Never replay a reviewed turn.
+      if (
+        link?.index.complete &&
+        log.target &&
+        log.tasks.length &&
+        log.tasks.every((task) => {
+          const live = link.index.tasks.get(task.thread);
+          return (
+            live &&
+            live.turnId &&
+            live.turnId !== task.turn &&
+            fingerprint(live.cwd) === task.project &&
+            !live.waiting &&
+            (live.operation === 'inProgress' || live.operation === 'completed')
+          );
+        })
+      ) {
+        const active = await store.getActiveAccount();
+        if (
+          active &&
+          fingerprint(preferenceKey(active)) === log.target &&
+          identity(link, active) &&
+          !(await readPendingCodexActivation()) &&
+          this.generation === gen &&
+          this.desktop.connection()?.index === link.index
+        ) {
+          save(null);
+          this.configure(opts);
+          return;
+        }
+      }
       this.status.needsReview = true;
       return this.report('review', true);
     }
@@ -483,11 +516,13 @@ export class DesktopAutomation {
       identity(link, active) &&
       owner(link).manual() === manual;
     try {
+      let needsReview = false;
       for (const task of log.tasks) {
         check(valid() && !(await readPendingCodexActivation()));
         const state = await recoverTask(link.rpc, task, valid, () => save(log));
-        check(state !== 'review');
+        if (state === 'review') needsReview = true;
       }
+      if (needsReview) return this.review(log);
       save(null);
       this.observed = '';
       this.retryAfter = 0;
@@ -571,6 +606,8 @@ export class DesktopAutomation {
             t.turnId === task.turn &&
             t.operation === 'inProgress',
         );
+        check(syncInterruptedCommands(task, t));
+        save(log);
         // A lost reply does not tell us whether the turn stopped. Never send a
         // second interrupt. Retry only the authoritative, read-only confirmation.
         await link.rpc
@@ -589,7 +626,7 @@ export class DesktopAutomation {
             break;
           }
         }
-        check(confirmed && valid());
+        check(confirmed && valid() && syncInterruptedCommands(task, t));
         save(log);
       }
       await link.index.sync();
@@ -598,6 +635,11 @@ export class DesktopAutomation {
       // Status events can trail the confirmed turn history.
       for (let i = 0; i < 10 && valid() && !idle(); i++) await delay(200);
       check(idle());
+      for (const task of log.tasks) {
+        const live = link.index.tasks.get(task.thread);
+        if (live) check(syncInterruptedCommands(task, live));
+      }
+      save(log);
       stage = 'desktop shutdown';
       await managed.stop(idle);
       // The interrupted turns are confirmed and only our own desktop was stopped.

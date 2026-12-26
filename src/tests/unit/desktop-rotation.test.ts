@@ -146,6 +146,7 @@ function scenario() {
     ]),
   );
   const starts: unknown[] = [];
+  const lateCommands = new Map<string, string>();
   function connection(index: number, reopened = false) {
     const account = rows[index];
     return {
@@ -187,6 +188,15 @@ function scenario() {
                         type: 'commandExecution',
                         status: task.operation,
                       },
+                      ...(reopened && lateCommands.has(task.threadId)
+                        ? [
+                            {
+                              type: 'commandExecution',
+                              id: lateCommands.get(task.threadId),
+                              status: 'failed',
+                            },
+                          ]
+                        : []),
                     ],
                   },
                 ],
@@ -249,7 +259,19 @@ function scenario() {
     });
     fixture.active.mockResolvedValue({ ...a, isActive: true });
   }
-  return { desktop, signal, starts, rows, reopen, patch, start, automation, renew, tasks };
+  return {
+    desktop,
+    signal,
+    starts,
+    rows,
+    reopen,
+    patch,
+    start,
+    automation,
+    renew,
+    tasks,
+    lateCommands,
+  };
 }
 
 it('leaves the running desktop alone when an update wins the lock and re-arms after restart', async () => {
@@ -471,4 +493,44 @@ it('will not close or switch when the interruption cannot be verified', async ()
   expect(fixture.stop).not.toHaveBeenCalled();
   expect(fixture.switch).not.toHaveBeenCalled();
   expect(starts).toHaveLength(0);
+});
+
+it('includes commands started on the next thread while the first interrupt is pending', async () => {
+  const { start, signal, tasks, starts, lateCommands } = scenario();
+  fixture.interruptReply.mockImplementationOnce(() => {
+    tasks.get('two')!.apply({
+      method: 'item/started',
+      params: {
+        threadId: 'two',
+        turnId: 'turn-two',
+        item: { type: 'commandExecution', id: 'late', status: 'inProgress' },
+      },
+    });
+    lateCommands.set('two', 'late');
+  });
+  start();
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('done'));
+  expect(starts).toHaveLength(2);
+  expect(fixture.data.get('desktop.recovery')).toBeNull();
+});
+
+it('does not replay an unrecognized command or strand independent threads in review', async () => {
+  const { start, signal, tasks, starts, lateCommands, desktop } = scenario();
+  lateCommands.set('one', 'unknown');
+  start();
+  await vi.waitFor(() => expect(signal).toHaveBeenCalledWith('review'));
+  expect(starts).toEqual([expect.objectContaining({ threadId: 'two' })]);
+  expect(fixture.data.get('desktop.recovery')).toMatchObject({
+    phase: 'review',
+    tasks: [{ stage: 'review' }, { stage: 'sent' }],
+  });
+  for (const task of tasks.values()) {
+    task.turnId = 'continued-' + task.threadId;
+    task.operation = 'inProgress';
+    task.status = { type: 'active' };
+  }
+  desktop.onActivity?.();
+  await vi.waitFor(() => expect(fixture.data.get('desktop.recovery')).toBeNull());
+  expect(starts).toHaveLength(1);
+  expect(fixture.switch).toHaveBeenCalledOnce();
 });

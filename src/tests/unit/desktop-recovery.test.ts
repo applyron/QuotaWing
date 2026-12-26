@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   captureTask,
   confirmInterruption,
+  syncInterruptedCommands,
   recoverTask,
   checkpointSchema,
 } from '../../codex/desktop/recovery';
@@ -168,6 +169,27 @@ describe('desktop task recovery', () => {
       expect(state.requests).toEqual(match ? ['turn/start'] : []);
     },
   );
+  it('accepts a late command in the confirmed turn but never borrows it from another turn', async () => {
+    const { rpc, task, state } = fixture();
+    const record = await captureTask(rpc, task);
+    const late = { type: 'commandExecution', id: 'late', status: 'failed', text: '' };
+    task.apply({
+      method: 'turn/completed',
+      params: { threadId: 't', turn: { id: 'a', status: 'interrupted', items: [late] } },
+    });
+    state.mode = 'idle';
+    state.turn = 'interrupted';
+    expect(await confirmInterruption(rpc, record)).toBe(true);
+    expect(syncInterruptedCommands(record, task)).toBe(true);
+    task.apply({
+      method: 'turn/started',
+      params: { threadId: 't', turn: { id: 'other', status: 'inProgress' } },
+    });
+    expect(syncInterruptedCommands(record, task)).toBe(false);
+    state.items.push(late);
+    expect(await recoverTask(rpc, record, valid, vi.fn(), wait)).toBe('sent');
+    expect(state.requests).toEqual(['turn/start']);
+  });
   it('keeps the newest unanswered question and respects independent approval flags', async () => {
     const { rpc, task, state } = fixture();
     const question = { id: 'q', type: 'agentMessage', questions: [{}], text: '' };

@@ -83,6 +83,20 @@ export async function captureTask(rpc: Rpc, task: DesktopTask): Promise<Checkpoi
     stage: 'saved',
   };
 }
+// Other turns may still start commands while the earlier turns are stopping.
+// Only accept IDs observed on this exact thread, turn and project.
+export function syncInterruptedCommands(record: Checkpoint, task: DesktopTask) {
+  if (
+    record.thread !== task.threadId ||
+    record.turn !== task.turnId ||
+    record.project !== fingerprint(task.cwd) ||
+    task.unsafe ||
+    task.waiting
+  )
+    return false;
+  record.commands = [...new Set([...(record.commands ?? []), ...task.commands])];
+  return true;
+}
 export async function confirmInterruption(rpc: Rpc, record: Checkpoint) {
   const { data, turn, thread } = await inspectTask(rpc, record.thread);
   if (

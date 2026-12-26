@@ -265,6 +265,11 @@ export class DesktopTask {
       this.operation = p.turn.status;
     } else if (e.method === 'turn/completed' && p.turn?.id === this.turnId && p.turn) {
       this.operation = p.turn.status;
+      // Some command IDs are first reported in the final interrupted turn.
+      if (this.operation === 'interrupted') {
+        for (const item of p.turn.items ?? [])
+          if (item.type === 'commandExecution' && item.id) this.commands.add(item.id);
+      }
       if (this.operation !== 'completed')
         this.clear(this.operation === 'interrupted' ? 'interrupted' : 'cleared');
       else {
