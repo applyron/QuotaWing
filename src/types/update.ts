@@ -10,6 +10,7 @@ export const updateView = z.strictObject({
     'available',
     'downloading',
     'ready',
+    'waitingForAccount',
     'installing',
     'busy',
     'failed',

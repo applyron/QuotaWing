@@ -149,6 +149,7 @@ export const trSettings = {
       ready: 'QuotaWing {{version}} indirildi ve doğrulandı.',
       busy: 'Devam eden işlem tamamlanınca kurulumu tekrar deneyin.',
       install: 'Güncellemeyi kur',
+      waitingForAccount: 'Hesap işlemi sürüyor. Bittiğinde kurulum kendiliğinden devam edecek.',
       installing: 'Güncelleme hazırlanıyor…',
       failed:
         'Güncelleme tamamlanamadı. Bağlantıyı, disk alanını ve kurulum klasörünün izinlerini kontrol edin.',

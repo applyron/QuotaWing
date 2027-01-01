@@ -148,6 +148,8 @@ export const enSettings = {
       ready: 'QuotaWing {{version}} downloaded and verified.',
       busy: 'An operation is in progress. Try installing again when it finishes.',
       install: 'Install update',
+      waitingForAccount:
+        'Waiting for an account operation to finish. Installation will continue automatically.',
       installing: 'Preparing update…',
       failed:
         'Update failed. Check your connection, disk space and installation folder permissions.',

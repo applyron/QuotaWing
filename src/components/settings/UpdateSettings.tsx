@@ -12,7 +12,11 @@ export function UpdateSettings() {
     queryKey: key,
     queryFn: () => ipc.client.system.update('status'),
     refetchInterval: ({ state }) =>
-      ['checking', 'downloading', 'installing'].includes(state.data?.state ?? '') ? 750 : 15000,
+      ['checking', 'downloading', 'waitingForAccount', 'installing'].includes(
+        state.data?.state ?? '',
+      )
+        ? 750
+        : 15000,
   });
   const action = useMutation({
     mutationFn: (command: UpdateCommand) => ipc.client.system.update(command),
@@ -20,10 +24,11 @@ export function UpdateSettings() {
   });
   const { version, percent } = status.data ?? {};
   const state = action.isError || status.isError ? 'failed' : (status.data?.state ?? 'idle');
+  const installing = state === 'waitingForAccount' || state === 'installing';
   const command =
     state === 'available'
       ? 'download'
-      : state === 'ready' || state === 'busy'
+      : state === 'ready' || state === 'busy' || installing
         ? 'install'
         : state === 'downloading'
           ? 'cancel'
@@ -44,12 +49,7 @@ export function UpdateSettings() {
       <Button
         size="sm"
         variant={command === 'download' || command === 'install' ? 'default' : 'outline'}
-        disabled={
-          action.isPending ||
-          state === 'checking' ||
-          state === 'installing' ||
-          state === 'unsupported'
-        }
+        disabled={action.isPending || state === 'checking' || installing || state === 'unsupported'}
         onClick={() => action.mutate(command)}
       >
         {t(`settings.update.${command}`)}

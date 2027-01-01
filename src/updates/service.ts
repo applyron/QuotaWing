@@ -138,11 +138,17 @@ async function install(asset: Release, file: string, automatic: boolean) {
       return;
     }
   }
-  await verifyPackage(asset, file);
-  const options = { acquireTimeoutMs: 1000 };
+  // Returning from the confirmation dialog can trigger an account refresh.
+  // Queue a confirmed install with the normal bounded account lock waits.
+  // Background installs can yield quickly and retry on the next scheduler tick.
+  if (!automatic) view = { state: 'waitingForAccount', version: asset.version };
+  const options = automatic ? { acquireTimeoutMs: 1000 } : undefined;
   await runWithCodexAuthOperationLock(
     () =>
       runWithCodexSwitchLock(async () => {
+        view = { state: 'installing', version: asset.version };
+        // The file may have changed while the install was queued.
+        await verifyPackage(asset, file);
         const canInstall = () =>
           !blocked(automatic) && (!automatic || (mode() === 'auto' && inTray()));
         if ((await readPendingCodexActivation()) || !canInstall()) {
