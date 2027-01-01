@@ -1,7 +1,11 @@
 export const tr = {
   locale: 'tr',
+  panel: '📊 Yönetim paneli',
+  projects: '📁 Projeler',
+  reports: '🔔 Takip ve raporlar',
   menu: '☰ Menü',
-  menuHelp: 'Görüntülemek istediğiniz bölümü seçin.',
+  menuHelp:
+    'İşlerin genel durumunu görmek için Yönetim paneli’ni açın.\n\n📋 Görev durumu   Bekleyen sorular ve onaylar\n📁 Projeler   Yeni iş, geçmiş ve dosyalar\n💬 Codex oturumları   Hızlı mesaj ve sonuç takibi\n🔔 Takip ve raporlar   Bildirimler ve süreler\n👤 Hesaplar ve kotalar   Kalan kullanım',
   accounts: '👤 Hesaplar ve kotalar',
   accountsOff:
     'Hesapları görmek için gizlilik modunu kapatın. Telegram ayarlarında durum sorgusunu ve ayrıntılı yanıtları açın.',
@@ -24,17 +28,16 @@ export const tr = {
   sessions: '💬 Codex oturumları',
   parked:
     'Kota yenilenene kadar Codex kapalı. Bağlantı kurulduğunda /oturumlar ile mesaj gönderebilirsiniz.',
-  choose: 'Mesaj yazmak veya çalışan görevin final yanıtını almak için oturumu seçin.',
+  choose: 'Mesaj yazmak veya çalışan görevin sonucunu almak için oturumu seçin.',
   sessionsOff:
     'Oturumlar için gizlilik modunu kapatın. Telegram ayarlarında durum sorgusunu ve ayrıntılı yanıtları açın.',
-  compose:
-    'Komutunuzu 5 dakika içinde bu mesajı yanıtlayarak yazın. Her mesaj için oturumu yeniden seçin.',
-  following: 'Çalışan görevin final yanıtı buraya gelecek.',
+  compose: 'Komutunuzu 5 dakika içinde bu mesajı yanıtlayarak yazın.',
+  following: 'Çalışan görevin sonucu buraya gelecek.',
   useCard:
     'Bu istek için ilgili soru veya onay mesajını kullanın. Düğmeler yoksa ChatGPT’de kontrol edin.',
-  stale: 'Oturum değişti veya seçim süresi doldu. /oturumlar ile tekrar seçin.',
-  queued: '✅ Mesaj Codex’e iletildi. Final yanıtı buraya gelecek.',
-  final: '✅ Final yanıtı',
+  stale: 'Seçim artık geçerli değil. Menüden yeniden seçin.',
+  queued: '✅ Mesaj Codex’e iletildi. Sonuç bu sohbete gelecek.',
+  final: '✅ Görev sonucu',
   noFinal: 'Tur tamamlandı. Metin yanıtı bulunamadı. ChatGPT’de kontrol edin.',
   context: '📄 İstek ayrıntıları',
   step: 'adım',
@@ -104,8 +107,12 @@ export const tr = {
 export type TelegramText = typeof tr;
 export const en: TelegramText = {
   locale: 'en',
+  panel: '📊 Dashboard',
+  projects: '📁 Projects',
+  reports: '🔔 Tracking and reports',
   menu: '☰ Menu',
-  menuHelp: 'Choose a section.',
+  menuHelp:
+    'Open the dashboard for an overview.\n\n📋 Status   Pending decisions\n📁 Projects   New tasks, history and files\n💬 Sessions   Quick message and results\n🔔 Reports   Alerts and intervals\n👤 Accounts   Remaining quota',
   accounts: '👤 Accounts and quotas',
   accountsOff:
     'Turn off privacy mode and enable Telegram status queries and detailed replies to see accounts.',

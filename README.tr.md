@@ -71,11 +71,28 @@ Başlangıçta Telegram bağlantısı kapalıdır. Bildirim başlığında durum
 
 Seçim ve onay için mesajın altındaki düğmeleri kullanın. Uzun veya açıklamalı seçenekler numaralıdır. Yanıt iletildiğinde kısa bir soru alıntısı ve düğmeyle seçtiğiniz cevap görünür. Bot yazılı yanıtınızı tekrarlamaz. Yazılı yanıt kabul eden sorularda ilgili mesaja **Yanıtla** ile cevap verin. Durum sorgusu açıksa **Bekleyenleri yenile** düğmesi veya `/status` ile süresi dolmuş ancak hâlâ bekleyen istekleri yenileyebilirsiniz. Duraklatılmış hedefleri sürdürme seçeneği ayrıca açılır. Yanıtlar ve tek seferlik onaylar **tüm bağlı hesap ve projelerdeki** gerçek işleri etkileyebilir.
 
-**Komut menüsü.** Eşleştirilmiş özel sohbette **Menü** düğmesinden `/status`, `/oturumlar` veya `/hesaplar` komutunu seçin. Düğme görünmüyorsa `/menu` veya `/start` yazın.
+**Telefondan başlayın.** Eşleştirilmiş özel sohbete `/menu` yazın. Yönetim için durum sorgusu ve ayrıntılı yanıtlar açık, gizlilik modu kapalı olmalı. Bilgisayar uyanık, QuotaWing ve bağlı Codex çalışıyor olmalı.
+
+| Menü                              | Yapabilecekleriniz                                                                          |
+| --------------------------------- | ------------------------------------------------------------------------------------------- |
+| Yönetim paneli · `/panel`         | Bağlı projeleri, karar bekleyen işleri, son etkinlik türünü ve varsa plan adımlarını görün. |
+| Görev durumu · `/status`          | Bekleyen kararları bulun ve süresi dolan istekleri yenileyin.                               |
+| Projeler · `/projeler`            | Proje seçin. Konuşma açın, mesaj gönderin, geçmişi ve son işlemleri inceleyin.              |
+| Codex oturumları · `/oturumlar`   | Açık bir konuşmaya hemen yazın veya sonucunu bekleyin.                                      |
+| Takip ve raporlar · `/rapor`      | Bildirimleri seçin, rapor ve hareketsizlik sürelerini ayarlayın.                            |
+| Hesaplar ve kotalar · `/hesaplar` | Hesapları ve son kota ölçümlerini görün.                                                    |
+
+**Uzaktan takip kur** seçeneğini onayladığınızda sekiz bildirim açılır. Saatlik rapor ve 30 dakikalık hareketsizlik uyarısı başlar. Süreleri ayrı ayrı kapatabilir veya 15, 30, 60 ve 120 dakika arasından seçebilirsiniz. Sessiz çalışan bir komut da uyarıya neden olabilir. Aynı görevde yeni etkinlik görülene kadar uyarı tekrarlanmaz.
+
+**Takip et** yıldızladığınız proje klasöründe gözlenen turların sonuçlarını otomatik gönderir. Seçim yeniden başlatmada korunur ve aynı klasördeki hesap geçişlerini kapsar. En az bir yıldız varsa raporlar ve hareketsizlik uyarıları bu projelerle sınırlanır. Soru ve onay gibi genel bildirimler tüm bağlı projelerde geçerlidir.
+
+**Konuşma yönetimi.** Projeler, bağlı işleri ve etkin hesabın erişebildiği arşivlenmemiş konuşmaları listeler. **Mesajlar ve işlemler** ile önceki turlara gidin. Komut çıktısının son 2.000 karakteri gösterilebilir. Hassas içerik kalabilir. **Durdur** ve **Duraklat** çalışan turu keser ve etkin hedefi duraklatır. Duraklatma sonrası **Sürdür** kısayolu için yerel sürdürme iznini açın. Hedefsiz iş aynı konuşmada yeni bir turla devam eder. Önceki komutlar geri alınmaz. Bekleyen kararları kendi kartlarından yanıtlayın. Hedefi olmayan boşta bir konuşmada **Hedef belirle** seçeneğini kullanın.
+
+**Dosyalar ve ekran.** Masaüstünde Telegram ayarlarına proje ana klasörünün tam yolunu girerseniz altında yeni proje açabilir, alt projelerde **Projeye yükle** ve **Dosya al** seçeneklerini kullanabilirsiniz. Tek dosya sınırı 10 MB. Desteklenen fotoğraf ve belgeler projenin `Telegram` klasörüne benzersiz adla kaydedilir. Dosyalar kendiliğinden çalıştırılmaz. Gizli yollar ve bağlantılar seçilemez. Ekran görüntüsü için ayrı yerel izni açın. Her gönderimde içeriği kontrol edip onaylayın. İşletim sistemi bilgisayar başında ekran paylaşım onayı isteyebilir.
 
 **Hesaplar ve kotalar.** Gizlilik modu kapalı, durum sorgusu ve ayrıntılı yanıtlar açıkken `/hesaplar` ile kayıtlı hesapların adını, e-posta adresini, planını ve kalan 5 saatlik ve haftalık kotalarını görün. Etkin hesap başta yer alır. Listeyi onar hesaplık sayfalar halinde gezebilirsiniz. **Yenile** QuotaWing’in son ölçümlerini tekrar okur. Codex kapalıyken de çalışır. Eski ölçümler **Güncel değil**, bildirilmeyen kotalar **Veri yok** olarak gösterilir.
 
-**Oturuma mesaj gönderme.** Telegram ayarlarında durum sorgusunu ve ayrıntılı yanıtları açın. Gizlilik modu kapalıyken eşleştirdiğiniz özel sohbette `/oturumlar` yazın. Proje ve konuşma başlığından oturumu seçin. Çalışan bir oturumu seçtiğinizde o turun final yanıtı otomatik gelir. Komut göndermek için botun seçim mesajını beş dakika içinde **Yanıtla** ile yanıtlayın. Her yeni mesaj için oturumu yeniden seçin.
+**Oturuma mesaj gönderme.** Telegram ayarlarında durum sorgusunu ve ayrıntılı yanıtları açın. Gizlilik modu kapalıyken eşleştirdiğiniz özel sohbette `/oturumlar` yazın. Proje ve konuşma başlığından oturumu seçin. Çalışan bir oturumu seçtiğinizde o turun final yanıtı otomatik gelir. Komut göndermek için botun seçim mesajını beş dakika içinde **Yanıtla** ile yanıtlayın. Sonuç mesajında varsa **Aynı konuşmaya yaz** düğmesini kullanın veya oturumu yeniden seçin.
 
 Mesaj etkin tura eklenir veya boşta olan konuşmada yeni tur başlatır. QuotaWing’in geçişte ayırdığı konuşmalar da son turları doğrulanırsa listelenir. Komut, izin ve dosya onayları kendi düğmeleriyle verilir. Kota beklerken Codex kapalıysa liste salt okunurdur. Bot yalnızca takip ettiğiniz turun final metnini gönderir. Bu metin özel bilgiler içerebilir. Her bölümde proje adı ve varsa konuşma başlığı yer alır. Uzun yanıtlar numaralı parçalar halinde gelir. Gönderim kesilirse bot Telegram’ın henüz onaylamadığı parçadan devam eder. Bağlantıyı kesmek veya durum sorgusunu ya da ayrıntıları kapatmak sonuç takibini siler.
 

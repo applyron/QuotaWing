@@ -17,6 +17,8 @@ export const telegramPrefs = z.strictObject({
   details: z.boolean(),
   status: z.boolean(),
   resume: z.boolean(),
+  projectRoot: z.string().max(2048).optional(),
+  screen: z.boolean().optional(),
 });
 export type TelegramPrefs = z.infer<typeof telegramPrefs>;
 export const initialTelegram: TelegramPrefs = {

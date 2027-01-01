@@ -17,6 +17,7 @@ import {
 import { BotApi, botToken, privateSender, TelegramFault, update } from './api';
 import { installMenu, menu } from './menu';
 import { notification } from './messages';
+import { tracking } from './reports';
 import { Board } from './board';
 import { followSchema } from './sessions';
 import type { RecoveredTurn } from '../codex/desktop/service';
@@ -29,6 +30,7 @@ const record = z.object({
   enabled: z.boolean(),
   prefs: z.object(telegramPrefs.shape),
   offset: z.int(),
+  tracking: tracking.default(() => tracking.parse({})),
   follows: z.array(followSchema).default([]),
   receipts: z.array(z.object({ key: z.string(), message: z.int(), at: z.number() })),
 });
@@ -39,6 +41,7 @@ const empty = () => ({
   enabled: false,
   prefs: initialTelegram,
   offset: 0,
+  tracking: tracking.parse({}),
   follows: [],
   receipts: [],
 });
@@ -166,6 +169,7 @@ class Telegram {
       current: () =>
         this.api === api && this.board === board && d.enabled && prefs === d.prefs && !this.closing,
       prefs: deliveryPreferences(prefs, masked),
+      tracking: d.tracking,
       receipts: d.receipts,
       follows: d.follows,
       save: () => {
@@ -363,7 +367,10 @@ class Telegram {
         // Keep the single long poll alive. Replacing preferences invalidates all
         // outstanding actions, including any waiting on an account lock.
         d.prefs = action.prefs;
-        if (!d.prefs.status || !d.prefs.details) d.follows.length = 0;
+        if (!d.prefs.status || !d.prefs.details) {
+          d.follows.length = 0;
+          d.tracking = tracking.parse({});
+        }
         this.save();
         if (this.api) {
           this.board = this.createBoard(this.api);

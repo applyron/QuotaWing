@@ -5,12 +5,20 @@ export const botToken = /^\d{5,16}:[a-zA-Z0-9_-]{30,80}$/;
 const id = z.int().positive();
 const chat = z.object({ type: z.string(), id: z.int() });
 const user = z.object({ id, is_bot: z.boolean() });
+export const maxFile = 10 * 1024 * 1024;
+const attachment = z.object({
+  file_id: z.string().min(1),
+  file_name: z.string().optional(),
+  file_size: z.int().positive().optional(),
+});
 const base = z.object({ message_id: id, chat, from: user.optional() });
 export const update = z.object({
   update_id: z.int().nonnegative(),
   message: base
     .extend({
       text: z.string().optional(),
+      document: attachment.optional(),
+      photo: z.array(attachment).optional(),
       date: z.int(),
       reply_to_message: base.optional(),
       forward_origin: z.unknown().optional(),
@@ -52,12 +60,15 @@ export class BotApi {
     this.controller.abort();
   }
   async call(method: string, body: Record<string, unknown> = {}) {
+    return this.request(method, body);
+  }
+  private async request(method: string, body: Record<string, unknown> | FormData) {
     try {
       const result = await fetch('https://api.telegram.org/bot' + this.token + '/' + method, {
         method: 'POST',
         redirect: 'error',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        headers: body instanceof FormData ? undefined : { 'Content-Type': 'application/json' },
+        body: body instanceof FormData ? body : JSON.stringify(body),
         signal: AbortSignal.any([
           this.controller.signal,
           AbortSignal.timeout(method === 'getUpdates' ? 35000 : 12000),
@@ -81,6 +92,47 @@ export class BotApi {
     } catch (e) {
       throw e instanceof TelegramFault ? e : new TelegramFault('network');
     }
+  }
+  async upload(owner: number, name: string, data: Uint8Array, quiet: boolean) {
+    if (!data.length || data.length > maxFile) throw new TelegramFault('rejected');
+    const form = new FormData();
+    form.set('chat_id', String(owner));
+    form.set('disable_notification', String(quiet));
+    form.set('protect_content', 'true');
+    form.set('document', new Blob([Uint8Array.from(data)]), name);
+    return z.object({ message_id: id }).parse(await this.request('sendDocument', form)).message_id;
+  }
+  async download(file: string) {
+    const info = z
+      .object({
+        file_path: z.string().regex(/^[\w-]+\/[\w-]+(?:\.[\w-]+)?$/),
+        file_size: z.int().min(1).max(maxFile),
+      })
+      .parse(await this.call('getFile', { file_id: file }));
+    const res = await fetch(
+      'https://api.telegram.org/file/bot' + this.token + '/' + info.file_path,
+      {
+        redirect: 'error',
+        signal: AbortSignal.any([this.controller.signal, AbortSignal.timeout(25000)]),
+      },
+    );
+    if (!res.ok || !res.body) throw new TelegramFault('network');
+    const bytes = Buffer.alloc(info.file_size);
+    let offset = 0;
+    const reader = res.body.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value.length > bytes.length - offset) throw new TelegramFault('rejected');
+        bytes.set(value, offset);
+        offset += value.length;
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+    if (offset !== bytes.length) throw new TelegramFault('network');
+    return bytes;
   }
   async validate() {
     const bot = z

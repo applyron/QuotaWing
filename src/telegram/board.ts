@@ -1,3 +1,5 @@
+import { Panel } from './panel';
+import { Reports, tracking, watched, type Tracking } from './reports';
 import { randomBytes } from 'node:crypto';
 import { menu, menuAction } from './menu';
 import { accountPage } from './accounts';
@@ -40,6 +42,7 @@ type Context = {
   prefs: TelegramPrefs;
   receipts: Receipt[];
   follows?: Follow[];
+  tracking?: Tracking;
   save: () => void;
   text: () => TelegramText;
   failed?: () => void;
@@ -57,7 +60,36 @@ export class Board {
   private sending = new Set<string>();
   private retries = new Map<string, { after: number; delay: number }>();
   private sessions: Sessions;
+  private panel: Panel;
+  private reports: Reports;
   constructor(private ctx: Context) {
+    this.reports = new Reports(ctx.tracking ?? tracking.parse({}));
+    this.panel = new Panel({
+      ...ctx,
+      tracking: this.reports.prefs,
+      words: ctx.text,
+      send: (msg) => this.send(msg),
+      write: (index, run) =>
+        this.withTask(
+          undefined,
+          async (_rpc, valid) => {
+            if (sharedDesktop.connection()?.index !== index) return false;
+            await run(valid);
+            return valid();
+          },
+          false,
+          index,
+        ),
+      mark: (link) => managedInstance(link.index.scope, link.install).markManual(),
+      unfollow: (key) => {
+        const list = ctx.follows;
+        if (!list) return;
+        for (const f of [...list])
+          if (!f.reply && (!key || f.project === key)) list.splice(list.indexOf(f), 1);
+      },
+      follow: (chat, turn, reply, user) =>
+        this.sessions.follow({ threadId: chat.id, cwd: chat.cwd }, turn, reply, user),
+    });
     this.sessions = new Sessions({
       bot: ctx.bot,
       owner: ctx.owner,
@@ -73,9 +105,10 @@ export class Board {
     });
   }
   private async withTask(
-    task: DesktopTask,
+    task: DesktopTask | undefined,
     action: (rpc: Link['rpc'], valid: () => boolean) => Promise<boolean>,
     allowHeld = false,
+    index?: Link['index'],
   ) {
     const options = { acquireTimeoutMs: 3000 };
     return runWithCodexAuthOperationLock(
@@ -83,17 +116,19 @@ export class Board {
         runWithCodexSwitchLock(async () => {
           const link = sharedDesktop.connection();
           if (!link) return false;
+          const expected = task?.scope ?? index?.scope;
+          if (!expected) return false;
           const scope = await this.verified(link);
           const valid = () =>
             !!scope?.current() &&
-            (allowHeld ? registered(task, link) : link.index.tasks.get(task.threadId) === task);
+            (task
+              ? allowHeld
+                ? registered(task, link)
+                : link.index.tasks.get(task.threadId) === task
+              : link.index === index);
           if (!valid()) return false;
           const now = await readScope(link.rpc, link.index.scope.instance);
-          if (
-            !valid() ||
-            now?.account !== task.scope.account ||
-            now.workspace !== task.scope.workspace
-          )
+          if (!valid() || now?.account !== expected.account || now.workspace !== expected.workspace)
             return false;
           return action(link.rpc, valid);
         }, options),
@@ -329,6 +364,7 @@ export class Board {
   }
   async tick() {
     if (this.processing || !this.ctx.current()) return;
+    this.panel.prune();
     const link = sharedDesktop.connection();
     const user = link && (await this.verified(link));
     if (!this.ctx.current()) return;
@@ -384,27 +420,38 @@ export class Board {
         const state = [t.turnId, t.operation, t.goal, t.status.type].join('/');
         const last = this.previous.get(t);
         this.previous.set(t, state);
+        const changed = last && last.split('/')[0] !== t.turnId;
+        if (
+          this.ctx.prefs.status &&
+          this.ctx.prefs.details &&
+          watched(this.reports.prefs, t.cwd) &&
+          t.turnId &&
+          (t.operation === 'inProgress' || (changed && t.operation === 'completed'))
+        )
+          this.sessions.follow(t, t.turnId, 0, user.user);
         if (last && last !== state) {
+          const following = this.sessions.following(t, user.user);
           const [, op, goal, status] = last.split('/');
           if (
             (t.operation === 'failed' && op !== 'failed') ||
             (t.status.type === 'systemError' && status !== 'systemError')
-          )
-            this.event('error', t);
-          else if (
+          ) {
+            if (!following) this.event('error', t);
+          } else if (
             (t.goal === 'paused' && goal !== 'paused') ||
             (t.operation === 'interrupted' && op !== 'interrupted')
           ) {
             if (
               this.ctx.prefs.events.includes('paused') &&
-              !(await this.offerResume(t, link, user.current))
+              !(await this.offerResume(t, link, user.current)) &&
+              !following
             )
               this.event('paused', t);
           } else if (
             t.operation === 'completed' &&
             !t.waiting &&
             (op !== 'completed' || last.split('/')[0] !== t.turnId) &&
-            !this.sessions.following(t, user.user)
+            !following
           )
             this.event('done', t);
         }
@@ -412,6 +459,15 @@ export class Board {
       }
     }
     if (user && link && user.current()) await this.sessions.tick(link, user.current, user.user);
+    if (user && link && user.current() && this.ctx.prefs.status && this.ctx.prefs.details)
+      await this.reports.tick(
+        [...link.index.tasks.values()],
+        this.words,
+        this.ctx.save,
+        async (text) => {
+          if (user.current()) await this.send(this.navigation({ text, entities: [] }));
+        },
+      );
     if (!this.backlog.length) return;
     if (this.ctx.prefs.group && !this.nextFlush) {
       this.nextFlush = Date.now() + 2500;
@@ -420,7 +476,7 @@ export class Board {
     if (Date.now() < this.nextFlush) return;
     this.nextFlush = 0;
     const batch = this.backlog.slice(0, this.ctx.prefs.group ? 10 : 1);
-    await this.send(summary(batch));
+    await this.send(this.navigation(summary(batch)));
     this.backlog.splice(0, batch.length);
   }
   private accountMessage?: { id: number; digest: string };
@@ -446,6 +502,21 @@ export class Board {
     }
     this.accountMessage = { id: await this.send(content), digest };
   }
+  private navigation(message: Message): Message {
+    const w = this.words;
+    return {
+      ...message,
+      buttons: [
+        ...(this.ctx.prefs.status && this.ctx.prefs.details
+          ? [
+              { text: w.projects, callback_data: 'qw:projeler' },
+              { text: w.sessions, callback_data: 'qw:oturumlar' },
+            ]
+          : []),
+        { text: w.menu, callback_data: 'qw:menu' },
+      ],
+    };
+  }
   private async status() {
     if (!this.ctx.prefs.status || Date.now() - this.lastStatus < 5000) return;
     this.lastStatus = Date.now();
@@ -458,13 +529,15 @@ export class Board {
       lines.push(join(' · ', styled(sessionState(t, this.words)), this.label(t)));
       if (lines.length === 10) {
         if (!scope.current()) return;
-        await this.send(summary(lines, this.words.status));
+        await this.send(this.navigation(summary(lines, this.words.status)));
         lines.length = 0;
       }
     }
     if (scope.current() && (lines.length || !link.index.tasks.size))
       await this.send(
-        lines.length ? summary(lines, this.words.status) : notification('empty', this.words),
+        this.navigation(
+          lines.length ? summary(lines, this.words.status) : notification('empty', this.words),
+        ),
       );
     for (const t of link.index.tasks.values()) {
       if (!scope.current()) return;
@@ -489,6 +562,7 @@ export class Board {
           ...(!action &&
             !refresh &&
             !callback.data?.startsWith('ot.') &&
+            !callback.data?.startsWith('qp.') &&
             (!value || !card || !stillCurrent(card.offer, Date.now())) && {
               text: this.words.closed,
             }),
@@ -507,6 +581,29 @@ export class Board {
       else await this.send(styled(this.words.statusOff));
       return;
     }
+    const command =
+      action?.type === 'panel' || action?.type === 'projeler' || action?.type === 'rapor'
+        ? action.type
+        : undefined;
+    if (command || this.panel.matches(u)) {
+      if (!c.prefs.status || !c.prefs.details) {
+        await this.send(styled(this.words.sessionsOff));
+        return;
+      }
+      this.processing = true;
+      try {
+        const link = sharedDesktop.connection(),
+          scope = link && (await this.verified(link));
+        if (!link || !scope?.current()) {
+          if (c.current()) await this.send(styled(this.words.disconnected));
+          return;
+        }
+        await this.panel.handle(u, link, scope.user, scope.current, command);
+      } finally {
+        this.processing = false;
+      }
+      return;
+    }
     if (action?.type === 'oturumlar' || this.sessions.matches(u)) {
       this.processing = true;
       try {
@@ -517,6 +614,16 @@ export class Board {
       return;
     }
     if (!card || !value) {
+      if (
+        !card &&
+        u.message &&
+        !target &&
+        Math.abs(Date.now() - u.message.date * 1000) < 60000 &&
+        !u.message.text?.startsWith('/')
+      ) {
+        await this.send(menu(this.words));
+        return;
+      }
       if (
         !card &&
         u.message?.text &&

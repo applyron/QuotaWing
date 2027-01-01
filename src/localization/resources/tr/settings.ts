@@ -111,7 +111,13 @@ export const trSettings = {
         account: 'Hesap değişimi',
         lost: 'Bağlantı kaybı',
       },
+      all: 'Tüm bildirimleri seç',
+      projectRoot: 'Proje ana klasörü (tam yol, isteğe bağlı)',
+      panel:
+        '/panel ile projeleri yönet, rapor sıklığını seç ve son işlemleri incele. Klasör belirtirsen bot burada proje oluşturabilir ve alt projelerle dosya alışverişi yapabilir. Dosyalar özel bilgiler içerebilir.',
       option: {
+        screen:
+          'Telegram’dan tek seferlik ana ekran görüntüsüne izin ver. Diğer pencereler ve özel bilgiler görünebilir.',
         quiet: 'Sessiz gönder',
         group: 'Yakın zamandaki durum bildirimlerini grupla',
         details:

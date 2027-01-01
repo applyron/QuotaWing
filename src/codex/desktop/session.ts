@@ -1,7 +1,7 @@
 import { version } from '../../../package.json';
 import WebSocket from 'ws';
 import { z } from 'zod';
-import { DesktopTask, threadSchema, type Scope } from './tasks';
+import { rememberTitle, DesktopTask, threadSchema, type Scope } from './tasks';
 
 const account = z.object({
   userId: z.string().min(1),
@@ -141,6 +141,19 @@ export class SessionIndex {
   notify(event: Message) {
     const id = event.params?.threadId;
     if (typeof id !== 'string' || this.closed) return;
+    if (event.method === 'thread/name/updated') {
+      const task = this.tasks.get(id);
+      if (task) rememberTitle(task, event.params?.threadName);
+      return;
+    }
+    if (
+      event.method === 'item/agentMessage/delta' ||
+      event.method === 'item/commandExecution/outputDelta'
+    ) {
+      const task = this.tasks.get(id);
+      if (task && task.turnId === event.params?.turnId) task.lastActivity = Date.now();
+      return;
+    }
     if (event.method === 'thread/closed' || event.method === 'thread/archived') {
       this.tasks.get(id)?.invalidate();
       this.tasks.delete(id);

@@ -434,9 +434,12 @@ describe('Telegram delivery', () => {
       expect(register.mock.calls[1][1]).toEqual({
         scope: { type: 'chat', chat_id: 20 },
         commands: [
-          { command: 'oturumlar', description: tr.sessions },
-          { command: 'hesaplar', description: tr.accounts },
+          { command: 'panel', description: tr.panel },
           { command: 'status', description: tr.status },
+          { command: 'projeler', description: tr.projects },
+          { command: 'oturumlar', description: tr.sessions },
+          { command: 'rapor', description: tr.reports },
+          { command: 'hesaplar', description: tr.accounts },
           { command: 'menu', description: tr.menu },
         ],
       });
@@ -574,16 +577,23 @@ describe('Telegram delivery', () => {
     const ack = vi.spyOn(ctx.api, 'call').mockResolvedValue(true);
     await board.handle(query('/start'));
     const buttons = send.mock.calls[0][1].buttons!;
-    expect(buttons.map((b) => b.text)).toEqual([tr.sessions, tr.accounts, tr.status]);
+    expect(buttons.map((b) => b.text)).toEqual([
+      tr.panel,
+      tr.status,
+      tr.projects,
+      tr.sessions,
+      tr.reports,
+      tr.accounts,
+    ]);
     for (const b of buttons) await board.handle(tap(b.callback_data));
     expect(send.mock.calls[1][1].text).toContain(tr.disconnected);
-    expect(send.mock.calls[2][1].text).toContain('user1@');
+    expect(send.mock.calls[6][1].text).toContain('user1@');
     expect(send.mock.calls[3][1].text).toContain(tr.disconnected);
     expect(ack.mock.calls.every(([, p]) => !p?.text)).toBe(true);
     await board.handle(tap('qw:menu'));
     await board.handle(query('/menu'));
-    expect(send.mock.calls[4][1].buttons).toEqual(buttons);
-    expect(send.mock.calls[5][1].buttons).toEqual(buttons);
+    expect(send.mock.calls[7][1].buttons).toEqual(buttons);
+    expect(send.mock.calls[8][1].buttons).toEqual(buttons);
   });
   it('does not read any account for masked or untrusted commands and rejects an old command', async () => {
     const { board, ctx, send } = delivery();

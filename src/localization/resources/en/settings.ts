@@ -111,7 +111,13 @@ export const enSettings = {
         account: 'Account switch',
         lost: 'Connection lost',
       },
+      all: 'Select all notifications',
+      projectRoot: 'Projects folder (absolute path, optional)',
+      panel:
+        'Use /panel to manage projects, set reports and review activity. A folder allows project creation and file transfers in its subprojects. Files may contain private data.',
       option: {
+        screen:
+          'Allow one-time screenshots of the primary display from Telegram. Other windows and private information may be visible.',
         quiet: 'Send silently',
         group: 'Group recent status updates',
         details:

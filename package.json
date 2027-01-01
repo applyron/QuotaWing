@@ -54,7 +54,8 @@
   "license": "MIT",
   "overrides": {
     "ws": "8.23.4",
-    "node-gyp": "13.2.0"
+    "node-gyp": "13.2.0",
+    "glob@^14.0.0": "15.0.21"
   },
   "devDependencies": {
     "@electron-forge/cli": "^8.1.2",

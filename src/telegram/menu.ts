@@ -4,9 +4,12 @@ import type { TelegramText } from './text';
 
 function commands(w: TelegramText) {
   return [
-    { command: 'oturumlar', description: w.sessions },
-    { command: 'hesaplar', description: w.accounts },
+    { command: 'panel', description: w.panel },
     { command: 'status', description: w.status },
+    { command: 'projeler', description: w.projects },
+    { command: 'oturumlar', description: w.sessions },
+    { command: 'rapor', description: w.reports },
+    { command: 'hesaplar', description: w.accounts },
   ] as const;
 }
 
@@ -20,7 +23,7 @@ export async function installMenu(api: BotApi, owner: number, w: TelegramText) {
 
 export function menu(w: TelegramText): Message {
   return {
-    ...join('\n', styled('QuotaWing'), w.menuHelp),
+    ...join('\n\n', styled('QuotaWing  ·  ' + w.menu), w.menuHelp),
     buttons: commands(w).map(({ command, description }) => ({
       text: description,
       callback_data: 'qw:' + command,
@@ -30,7 +33,8 @@ export function menu(w: TelegramText): Message {
 
 // A command sent while Telegram has a ForceReply open must never become
 // a question response or an instruction to Codex.
-export const reserved = /^\/(?:start|menu|status|oturumlar|hesaplar)(?:@\w+)?(?:\s|$)/i;
+export const reserved =
+  /^\/(?:start|menu|status|oturumlar|hesaplar|panel|projeler|rapor)(?:@\w+)?(?:\s|$)/i;
 
 export function menuAction(u: Update, bot: number) {
   const m = u.message,
@@ -43,6 +47,8 @@ export function menuAction(u: Update, bot: number) {
   } else if (m && Math.abs(Date.now() - m.date * 1000) < 60000 && m.text?.trim().startsWith('/')) {
     command = m.text.trim().slice(1).toLowerCase();
   }
+  if (command === 'panel' || command === 'projeler' || command === 'rapor')
+    return { type: command } as const;
   if (command === 'menu' || command === 'start') return { type: 'menu' } as const;
   if (command === 'status' || command === 'oturumlar') return { type: command } as const;
   if (command === 'hesaplar') return { type: 'hesaplar', page: 0 } as const;

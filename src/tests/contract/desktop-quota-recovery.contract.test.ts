@@ -7,6 +7,7 @@ import path from 'node:path';
 import { resolveCodexExecutable } from './codexExecutable';
 import { serverEndpoint } from '../../codex/desktop/linux';
 import { DesktopConnection } from '../../codex/desktop/session';
+import { startChat, snapshot, control, history, listChats } from '../../telegram/conversations';
 import { Sessions, type Follow } from '../../telegram/sessions';
 import { tr } from '../../telegram/text';
 import type { Message } from '../../telegram/format';
@@ -21,7 +22,7 @@ import {
 
 it
   .runIf(process.platform === 'linux' && process.env.QUOTAWING_SKIP_CODEX_CONTRACT !== '1')
-  .each(['quota', 'approval', 'telegram', 'steer'])(
+  .each(['panel', 'quota', 'approval', 'telegram', 'steer'])(
   'handles %s on an isolated Codex app-server without replaying decisions',
   async (mode) => {
     const root = process.env.QUOTAWING_TEST_HOME!;
@@ -37,6 +38,10 @@ it
         return;
       }
       // Hold the second request open so the real server can report the resumed turn.
+      if (mode === 'panel') {
+        requests++;
+        return;
+      }
       if (++requests !== 1 && !telegram) return;
       if (mode === 'steer' && requests === 1) await firstResponse.promise;
       if (mode === 'approval' || telegram) {
@@ -140,6 +145,49 @@ request_max_retries=0
       }
     }
     try {
+      if (mode === 'panel') {
+        const saved = await run('panel', async (rpc) => {
+          const valid = () => true,
+            mark = vi.fn();
+          const { thread, turn } = await startChat(rpc, root, 'first request', valid);
+          await expect.poll(() => requests).toBe(1);
+          const first = await snapshot(rpc, thread);
+          expect(first.last?.id).toBe(turn);
+          expect((await history(rpc, thread)).text).toContain('first request');
+          await control(rpc, first, 'pause', '', valid, mark);
+          const paused = await snapshot(rpc, thread);
+          expect(paused.last?.status).toBe('interrupted');
+          const resumed = await control(rpc, paused, 'resume', 'continue', valid, mark);
+          await expect.poll(() => requests).toBe(2);
+          const again = await snapshot(rpc, thread);
+          expect(again.last?.id).toBe(resumed);
+          await expect(control(rpc, first, 'stop', '', valid, mark)).rejects.toThrow();
+          await control(rpc, again, 'stop', '', valid, mark);
+          const stopped = await snapshot(rpc, thread);
+          await control(rpc, stopped, 'goal', 'Test goal', valid, mark);
+          await expect.poll(async () => (await snapshot(rpc, thread)).goal?.status).toBe('active');
+          await expect.poll(() => requests).toBe(3);
+          const goal = await snapshot(rpc, thread);
+          await control(rpc, goal, 'pause', '', valid, mark);
+          const held = await snapshot(rpc, thread);
+          expect(held.goal?.status).toBe('paused');
+          await control(rpc, held, 'resume', '', valid, mark);
+          await expect.poll(() => requests).toBe(4);
+          expect((await listChats(rpc, undefined, root)).data.map((t) => t.id)).toContain(
+            thread.id,
+          );
+          await control(rpc, await snapshot(rpc, thread), 'pause', '', valid, mark);
+          return thread;
+        });
+        await run('past', async (rpc) => {
+          const previous = await snapshot(rpc, saved);
+          expect(previous.thread.status.type).toBe('notLoaded');
+          expect((await history(rpc, saved)).text).toBeDefined();
+          await control(rpc, previous, 'resume', '', () => true, vi.fn());
+          await expect.poll(() => requests).toBe(5);
+        });
+        return;
+      }
       if (telegram) {
         await run('telegram', async (rpc) => {
           const { thread } = (await rpc.request('thread/start', { cwd: root })) as {

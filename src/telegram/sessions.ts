@@ -17,7 +17,7 @@ export const followSchema = z.object({
   project: z.string().min(1),
   turn: z.string().min(1),
   account: z.string().min(1),
-  reply: z.int().positive(),
+  reply: z.int().nonnegative(),
   sent: z.int().nonnegative(),
   digest: z.string().optional(),
 });
@@ -49,7 +49,7 @@ type Context = {
   requests: (task: DesktopTask, current: () => boolean) => Promise<void>;
 };
 
-const threadInfo = z.object({
+export const threadInfo = z.object({
   thread: threadSchema.extend({
     name: z.string().nullish(),
     createdAt: z.number().optional(),
@@ -89,9 +89,9 @@ type Turn = z.infer<typeof page>['data'][number];
 
 const nonce = () => 'ot.' + randomBytes(15).toString('base64url');
 const timeout = 300000;
-const direct = (thread: z.infer<typeof threadInfo>['thread']) =>
+export const direct = (thread: z.infer<typeof threadInfo>['thread']) =>
   !thread.parentThreadId && !thread.attachedToThreadId && thread.canAcceptDirectInput !== false;
-async function read(rpc: Rpc, threadId: string) {
+export async function read(rpc: Rpc, threadId: string) {
   const { thread } = threadInfo.parse(
     await rpc.request('thread/read', { threadId, includeTurns: false }),
   );
@@ -193,13 +193,15 @@ export class Sessions {
       t.questionId === entry.question
     );
   }
-  private follow(t: DesktopTask, turn: string, reply: number, user: string) {
+  follow(t: Pick<DesktopTask, 'threadId' | 'cwd'>, turn: string, reply: number, user: string) {
     const c = this.ctx;
     const prior = c.follows.find(
       (w) => w.thread === t.threadId && w.turn === turn && w.account === fingerprint(user),
     );
-    if (prior) prior.reply = reply;
-    else
+    if (prior) {
+      if (!reply) return;
+      prior.reply = reply;
+    } else
       c.follows.push({
         thread: t.threadId,
         project: fingerprint(t.cwd),
@@ -211,7 +213,7 @@ export class Sessions {
     c.save();
   }
   private async list(link: Link, current: () => boolean) {
-    this.choices.clear();
+    for (const [k, e] of this.choices) if (!this.valid(e, link)) this.choices.delete(k);
     const w = this.ctx.words();
     const tasks = [...(await heldTasks(link)), ...link.index.tasks.values()].sort(
       (a, b) => Number(b.waiting) - Number(a.waiting),
@@ -263,7 +265,7 @@ export class Sessions {
       if (!choices.length) continue;
       const menu = await this.ctx.send({
         ...join('\n\n', styled(w.sessions), ...lines, w.choose),
-        buttons,
+        buttons: [...buttons, { text: w.menu, callback_data: 'qw:menu' }],
       });
       if (!current()) return;
       for (const { key, entry } of choices) this.choices.set(key, { ...entry, menu });
@@ -519,8 +521,41 @@ export class Sessions {
     for (; watch.sent < parts.length;) {
       if (!valid()) return;
       const content = finalMessage(title, project, thread.name, parts, watch.sent);
+      const task = link.index.tasks.get(watch.thread);
+      const key = nonce();
+      const offer =
+        watch.sent === parts.length - 1 &&
+        task &&
+        task.turnId === turn &&
+        direct(thread) &&
+        !task.waiting &&
+        task.status.type === 'idle' &&
+        task.operation === result.status;
+      if (watch.sent === parts.length - 1)
+        content.buttons = [
+          ...(offer
+            ? [
+                {
+                  text: w.locale === 'tr' ? '✍ Aynı konuşmaya yaz' : '✍ Reply in this chat',
+                  callback_data: key,
+                },
+              ]
+            : []),
+          { text: w.projects, callback_data: 'qw:projeler' },
+          { text: w.menu, callback_data: 'qw:menu' },
+        ];
       try {
-        await c.send(content, watch.reply);
+        const menu = await c.send(content, watch.reply || undefined);
+        if (offer && task && task.turnId === turn && valid())
+          this.choices.set(key, {
+            task,
+            turn,
+            operation: task.operation,
+            unloaded: false,
+            menu,
+            expires: Date.now() + timeout,
+            label: [project, thread.name].filter(Boolean).join(' · '),
+          });
       } catch (e) {
         if (!(e instanceof TelegramFault) || e.kind !== 'rejected' || !valid()) throw e;
         // A deleted parent message or rejected entity must not hide a result.

@@ -164,6 +164,15 @@ export function TelegramSettings() {
           <p className="text-muted-foreground">{t('settings.telegram.scope')}</p>
           <fieldset className="grid gap-2 sm:grid-cols-2">
             <legend className="mb-2 font-medium">{t('settings.telegram.events')}</legend>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="sm:col-span-2"
+              onClick={() => setDraft({ ...options, events: [...telegramEvents] })}
+            >
+              {t('settings.telegram.all')}
+            </Button>
             {telegramEvents.map((e) => (
               <label key={e} className="flex items-center gap-2">
                 <input
@@ -176,12 +185,12 @@ export function TelegramSettings() {
             ))}
           </fieldset>
           <div className="space-y-2 border-t border-[var(--hud-border-soft)] pt-3">
-            {(['quiet', 'group', 'details', 'status', 'resume'] as const).map((k) => (
+            {(['quiet', 'group', 'details', 'status', 'resume', 'screen'] as const).map((k) => (
               <label key={k} className="flex items-center gap-2">
                 <input
                   type="checkbox"
                   disabled={k === 'resume' && !options.status}
-                  checked={options[k]}
+                  checked={!!options[k]}
                   onChange={() =>
                     setDraft({
                       ...options,
@@ -194,6 +203,18 @@ export function TelegramSettings() {
               </label>
             ))}
           </div>
+          <label className="block">
+            {t('settings.telegram.projectRoot')}
+            <Input
+              className="mt-1"
+              value={options.projectRoot ?? ''}
+              maxLength={2048}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => setDraft({ ...options, projectRoot: e.currentTarget.value })}
+            />
+          </label>
+          <p className="text-muted-foreground">{t('settings.telegram.panel')}</p>
           <div className="flex flex-wrap gap-2">
             <Button
               size="sm"

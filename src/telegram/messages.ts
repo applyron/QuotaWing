@@ -1,4 +1,4 @@
-import type { DesktopTask } from '../codex/desktop/tasks';
+import { conversationTitles, type DesktopTask } from '../codex/desktop/tasks';
 import type { Approval } from '../codex/desktop/prompts';
 import { page, type Card } from './actions';
 import type { telegramEvents } from '../types/telegram';
@@ -8,7 +8,11 @@ import { fits, join, styled, type Button, type Message } from './format';
 function projectLabel(t: DesktopTask, details: boolean) {
   if (!details) return '';
   const project = t.summary().project;
-  return project === '—' ? '' : '📁 ' + project.replace(/[\r\n]/g, ' ');
+  return project === '—'
+    ? ''
+    : ['📁 ' + project.replace(/[\r\n]/g, ' '), conversationTitles.get(t)]
+        .filter(Boolean)
+        .join(' · ');
 }
 
 export function taskLabel(t: DesktopTask, w: TelegramText, details: boolean) {

@@ -71,11 +71,28 @@ Telegram is disconnected by default. Each alert starts with a status icon and a 
 
 Use the buttons below each message to choose an option or make a decision. Long options and options with descriptions are numbered. Once sent, the receipt shows a short question excerpt and your button selection. The bot never echoes a typed reply. For questions that accept text, use **Reply** on that message. If status queries are enabled, tap **Refresh pending requests** or send `/status` to renew expired controls for requests still awaiting a response. Resuming paused goals is a separate setting. Replies and one-time decisions can affect real tasks across **all** connected accounts and projects.
 
-**Command menu.** In the paired private chat, use **Menu** to select `/status`, `/oturumlar` or `/hesaplar`. If the button is missing, send `/menu` or `/start`.
+**Start from your phone.** Send `/menu` to the paired chat. Enable status queries and detailed replies and turn privacy mode off. Keep the computer awake, QuotaWing running and Codex connected.
+
+| Menu                              | Action                                                                                           |
+| --------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Dashboard · `/panel`              | Review connected projects, pending decisions, recent activity types and available plan progress. |
+| Task status · `/status`           | Find pending requests and renew expired controls.                                                |
+| Projects · `/projeler`            | Choose a project, start a conversation, send a message or review history and operations.         |
+| Codex sessions · `/oturumlar`     | Write to an open conversation or follow its result.                                              |
+| Tracking and reports · `/rapor`   | Choose notifications, progress reports and inactivity intervals.                                 |
+| Accounts and quotas · `/hesaplar` | See accounts and latest quota measurements.                                                      |
+
+Confirm **Quick setup** for all eight notifications, hourly reports and an alert after 30 minutes of inactivity. Choose 15, 30, 60 or 120 minutes or disable each timer separately. Quiet commands can trigger an alert. Alerts rearm after observed activity.
+
+**Follow** sends results of observed turns in that project directory across restarts and account switches. If any projects are starred, reports and inactivity alerts cover just those projects. General events such as questions and approvals still cover all connected projects.
+
+**Manage a conversation.** Projects lists connected tasks and unarchived conversations visible to the active account. **Messages and activity** shows prior turns and up to the last 2,000 characters of command output. Sensitive content may remain. **Stop** and **Pause** interrupt a running turn and pause its active goal. Enable the local resume option for a **Resume** shortcut after pausing. Without a goal, continuing starts a new turn in the same chat. Previous operations remain in effect. Answer pending decisions on their original cards. Use **Set goal** in an idle conversation without an existing goal.
+
+**Files and screen.** Set an absolute projects folder in desktop Telegram settings to create projects and exchange files in subprojects. Supported documents and photos, up to 10 MB each, are saved under `Telegram` with unique names and never run automatically. Hidden paths and symbolic links are excluded. Enable screenshots separately on the desktop. Confirm each outgoing transfer carefully. The OS may require local screen-sharing approval.
 
 **Accounts and quotas.** With privacy mode off and status queries and detailed replies enabled, `/hesaplar` lists saved account names, email addresses, plans and remaining five-hour and weekly quotas. The active account comes first. Browse ten accounts per page. **Reload** reads the latest QuotaWing measurements, even while Codex is closed. Old measurements show **Outdated** and missing limits show **No data**.
 
-**Send a session message.** Enable status queries and detailed replies in Telegram settings. With privacy mode off, send `/oturumlar` in your paired private chat. Select a project and conversation. Selecting an active session subscribes you to its final answer. To send an instruction, use **Reply** on the selection prompt within five minutes. Select again for each new message.
+**Send a session message.** Enable status queries and detailed replies in Telegram settings. With privacy mode off, send `/oturumlar` in your paired private chat. Select a project and conversation. Selecting an active session subscribes you to its final answer. To send an instruction, use **Reply** on the selection prompt within five minutes. Use **Reply in this chat** on a result when available, or select the session again.
 
 Your message steers the current turn or starts a turn in an idle conversation. Conversations set aside during a switch are listed when their latest turn can be verified. Use the original approval controls for commands, permissions and file changes. While Codex is closed waiting for quota, the list is read-only. The bot sends only the followed turn’s final text, which may contain sensitive information. Each message includes the project and available conversation title. Long answers arrive in numbered parts. If delivery stops, the bot retries from the first part Telegram has not confirmed. Disconnecting or disabling status queries or details clears subscriptions.
 

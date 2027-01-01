@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -47,6 +48,7 @@ export function managedInstance(scope: Scope, install: Installation) {
       !win && (client === peer?.relay || sharedClient(client, Number(pid), install, dir)),
     exact,
     manual: () => read('manual'),
+    markManual: () => fs.writeFileSync(file('manual'), randomUUID(), { mode: 0o600 }),
     freeze() {
       fs.writeFileSync(file('freeze'), String(Date.now() + 55000), { mode: 0o600, flag: 'wx' });
       return () => fs.rmSync(file('freeze'), { force: true });

@@ -83,7 +83,13 @@ const turn = z.object({
   status: z.enum(['inProgress', 'completed', 'interrupted', 'failed']),
   items: z.array(item).optional(),
 });
-export const threadSchema = z.object({ id, cwd: id, status, turns: z.array(turn).optional() });
+export const threadSchema = z.object({
+  id,
+  cwd: id,
+  name: z.string().nullish(),
+  status,
+  turns: z.array(turn).optional(),
+});
 type Thread = z.infer<typeof threadSchema>;
 const methods: ReadonlyMap<string, RequestKind> = new Map([
   ['item/commandExecution/requestApproval', 'command'],
@@ -126,6 +132,16 @@ const eventSchema = z.object({
   }),
 });
 
+// Keep optional display titles out of snapshots, diagnostics and recovery records.
+export const conversationTitles = new WeakMap<DesktopTask, string>();
+export function rememberTitle(task: DesktopTask, name: unknown) {
+  if (typeof name === 'string' && name.trim())
+    conversationTitles.set(
+      task,
+      Array.from(name.replace(/\s+/g, ' ').trim()).slice(0, 84).join(''),
+    );
+  else conversationTitles.delete(task);
+}
 // Only routing identifiers and state survive parsing. No message text, answers,
 // command lines or model output are exposed by the task registry.
 export class DesktopTask {
@@ -151,6 +167,8 @@ export class DesktopTask {
   quotaFailure = false;
   observedStart = false;
   lastStep?: string;
+  lastActivity = Date.now();
+  lastKind?: string;
   questionId?: string;
   outcome?: Outcome;
   constructor(
@@ -158,6 +176,7 @@ export class DesktopTask {
     thread: Thread,
   ) {
     this.threadId = thread.id;
+    rememberTitle(this, thread.name);
     this.cwd = thread.cwd;
     this.status = thread.status;
     const last = thread.turns?.at(-1);
@@ -221,6 +240,7 @@ export class DesktopTask {
   }
   private observeItem(i: z.infer<typeof item>) {
     if (i.id) this.lastStep = i.id;
+    this.lastKind = i.type;
     if (i.type === 'commandExecution' && i.id) this.commands.add(i.id);
     const key = JSON.stringify([i.type, i.id]);
     if (!canResumeStep(i))
@@ -276,6 +296,7 @@ export class DesktopTask {
     const e = eventSchema.safeParse(raw).data;
     if (!e || e.params.threadId !== this.threadId) return;
     const p = e.params;
+    if (e.method === 'turn/started' || p.turnId === this.turnId) this.lastActivity = now;
     const source = (raw as { params: Record<string, unknown> }).params;
     if (e.method === 'thread/status/changed' && p.status) {
       this.status = p.status;
@@ -296,6 +317,7 @@ export class DesktopTask {
         this.unresolved.clear();
         this.commands.clear();
         this.lastStep = undefined;
+        this.lastKind = undefined;
         this.progress = undefined;
       }
       this.observedStart = true;
