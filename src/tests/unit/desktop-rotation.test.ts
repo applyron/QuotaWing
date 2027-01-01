@@ -14,6 +14,7 @@ const fixture = vi.hoisted(() => ({
   list: vi.fn(),
   stop: vi.fn(),
   inspect: vi.fn(),
+  client: vi.fn(),
   active: vi.fn(),
   acquireSwitch: vi.fn(),
   interruptReply: vi.fn(),
@@ -60,6 +61,7 @@ vi.mock('../../codex/codexAdapter/processState', () => ({
 vi.mock('../../codex/desktop/managed', () => ({
   managedInstance: () => ({
     identity: () => true,
+    client: fixture.client,
     exact: () => true,
     manual: () => '',
     freeze: () => () => {},
@@ -346,6 +348,34 @@ it('at 5% skips a stale recommendation, switches teams and resumes both projects
   );
   expect(fixture.data.get('desktop.recovery')).toBeNull();
 });
+
+it.each(['managed', 'external', 'lingering'])(
+  'checks a %s browser helper before and after desktop shutdown',
+  async (kind) => {
+    const { signal, start, starts, reopen } = scenario();
+    const child = {
+      isBusy: true,
+      inspectionFailed: false,
+      blockers: [
+        { pid: 14, ppid: 13, kind: 'global', command: 'codex app-server --listen stdio://' },
+      ],
+    };
+    fixture.client.mockImplementation((pid: number) => pid === 14 && kind !== 'external');
+    fixture.inspect
+      .mockResolvedValueOnce(child)
+      .mockResolvedValue(kind === 'lingering' ? child : idle);
+    start();
+    await vi.waitFor(() => expect(signal).toHaveBeenCalled());
+    expect(fixture.client).toHaveBeenCalledWith(14);
+    expect(fixture.stop).toHaveBeenCalledTimes(kind === 'external' ? 0 : 1);
+    expect(fixture.switch).toHaveBeenCalledTimes(kind === 'managed' ? 1 : 0);
+    expect(reopen).toHaveBeenCalledTimes(kind === 'managed' ? 1 : 0);
+    expect(starts).toHaveLength(kind === 'managed' ? 2 : 0);
+    expect(signal.mock.calls[0][0]).toBe(
+      kind === 'managed' ? 'done' : kind === 'external' ? 'blocked' : 'waitingQuota',
+    );
+  },
+);
 
 it('waits for a reparented relay to exit before committing one switch', async () => {
   const { signal, starts, start, reopen } = scenario();

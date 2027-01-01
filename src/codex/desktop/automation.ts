@@ -530,17 +530,22 @@ export class DesktopAutomation {
       const [desktopPid, server] = instance.split('/').map(Number);
       const managed = owner(link);
       const relay = blockers.blockers.find((p) => p.pid === server)?.ppid;
-      check(
-        !blockers.inspectionFailed &&
-          blockers.blockers.every(
-            (p) =>
-              p.pid === server ||
-              p.pid === relay ||
-              managed.client(p.pid) ||
-              (p.ppid === (managed.peer?.parent ?? desktopPid) &&
-                /(?:^|\s)exec-server(?:\s|$)/.test(p.command)),
+      check(!blockers.inspectionFailed);
+      const other = blockers.blockers.find(
+        (p) =>
+          p.pid !== server &&
+          p.pid !== relay &&
+          !managed.client(p.pid) &&
+          !(
+            p.ppid === (managed.peer?.parent ?? desktopPid) &&
+            /(?:^|\s)exec-server(?:\s|$)/.test(p.command)
           ),
       );
+      // Keep process arguments, paths and account data out of the log.
+      if (other) {
+        stage += ' (' + other.kind + ', pid=' + other.pid + ', parent=' + other.ppid + ')';
+        throw Error('External process');
+      }
       stage = 'desktop ownership';
       check(current() && (await owner(link).exact()) && identity(link, active));
       stage = 'task capture';

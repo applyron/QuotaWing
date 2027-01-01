@@ -10,10 +10,41 @@ import { closeWindowsOwner, windowsDirectory, windowsDesktops, windowsEndpoint }
 import type { Scope } from './tasks';
 import { fingerprint } from './recovery';
 
+// ChatGPT's browser tool starts a private stdio app-server under its bundled
+// node_repl. Only count it as part of the desktop during rotation preflight.
+// After shutdown the normal global inventory must still be empty.
+function browserToolServer(client: number, server: number, start: string, install: Installation) {
+  const child = processInfo(client);
+  if (!child || child.exe !== install.cli) return false;
+  const tool = processInfo(child.parent);
+  const helper = path.join(
+    path.dirname(install.desktop),
+    'resources',
+    'cua_node',
+    'bin',
+    'node_repl',
+  );
+  if (tool?.exe !== helper || tool.parent !== server) return false;
+  const host = processInfo(server);
+  if (host?.exe !== install.cli || host.start !== start) return false;
+  try {
+    return (
+      fs.readFileSync('/proc/' + child.parent + '/cmdline', 'utf8') ===
+        [helper, '--require-browser-access', ''].join('\0') &&
+      fs.readFileSync('/proc/' + client + '/cmdline', 'utf8') ===
+        [install.cli, 'app-server', '--listen', 'stdio://', ''].join('\0') &&
+      processInfo(client)?.start === child.start &&
+      processInfo(child.parent)?.start === tool.start
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function managedInstance(scope: Scope, install: Installation) {
   const win = process.platform === 'win32';
   const dir = (win ? windowsDirectory : runtimeDirectory)(getCodexHomePath());
-  const [owner, pid, , stamp] = scope.instance.split('/');
+  const [owner, pid, serverStart, stamp] = scope.instance.split('/');
   const file = (kind: string) => path.join(dir, kind + '-' + pid);
   const read = (kind: string) => {
     try {
@@ -27,7 +58,7 @@ export function managedInstance(scope: Scope, install: Installation) {
     !win && owner === pid
       ? isTerminalHost(dir, Number(pid), install) &&
         (!peer || read('identity') === fingerprint(scope.account, scope.workspace)) &&
-        processInfo(Number(pid))?.start === scope.instance.split('/')[2]
+        processInfo(Number(pid))?.start === serverStart
       : read('identity') === fingerprint(scope.account, scope.workspace);
   const desktop = Number(owner);
   const start = win ? stamp : processInfo(desktop)?.start;
@@ -45,7 +76,11 @@ export function managedInstance(scope: Scope, install: Installation) {
     identity,
     peer,
     client: (client: number) =>
-      !win && (client === peer?.relay || sharedClient(client, Number(pid), install, dir)),
+      !win &&
+      (client === peer?.relay ||
+        sharedClient(client, Number(pid), install, dir) ||
+        (process.platform === 'linux' &&
+          browserToolServer(client, Number(pid), serverStart, install))),
     exact,
     manual: () => read('manual'),
     markManual: () => fs.writeFileSync(file('manual'), randomUUID(), { mode: 0o600 }),
