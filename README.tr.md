@@ -12,7 +12,7 @@
 
 ![Etkin hesabın beş saatlik ve haftalık kotası, yaklaşan yenilenmeler ve önerilen hesap](docs/screenshots/overview-tr.png)
 
-**QuotaWing**, kendi Codex hesaplarınızı tek bilgisayarda yönetmenizi sağlayan bir masaüstü uygulamasıdır. **Applyron** tarafından geliştirilir ve dağıtılır. OpenAI ile bağlantısı veya ortaklığı yoktur.
+**QuotaWing**, kendi Codex hesaplarınızı tek bilgisayarda yönetmenizi sağlayan bir masaüstü uygulamasıdır. [**Applyron**](https://applyron.com/urunler/quotawing/) tarafından geliştirilir ve dağıtılır. OpenAI ile bağlantısı veya ortaklığı yoktur.
 
 |                                          Koyu temada hesap karşılaştırma                                          |                                                  Bağlantı ve otomasyon ayarları                                                   |
 | :---------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------------------------------------: |

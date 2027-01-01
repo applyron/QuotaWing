@@ -12,7 +12,7 @@
 
 ![QuotaWing dashboard showing the active account, five-hour and weekly quotas, upcoming resets and a suggested account](docs/screenshots/overview-en.png)
 
-**QuotaWing** is a desktop app for people who manage their own Codex accounts on one computer. Developed and distributed by **Applyron**. Independent of OpenAI, with no affiliation or endorsement.
+**QuotaWing** is a desktop app for people who manage their own Codex accounts on one computer. Developed and distributed by [**Applyron**](https://applyron.com/urunler/quotawing/). Independent of OpenAI, with no affiliation or endorsement.
 
 |                                               Compare accounts in dark mode                                                |                                                 Choose what runs automatically                                                  |
 | :------------------------------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------------------------------: |
