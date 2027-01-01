@@ -447,6 +447,7 @@ it.each([0, 2])(
       tasks: [{ stage: 'saved' }, { stage: 'saved' }],
     });
     const fresh = new DesktopAutomation(desktop, signal);
+    expect(fresh.allowsDesktopLaunch()).toBe(false);
     fresh.configure({ autoSwitch: true, recoverOnRestart: false });
     await vi.waitFor(() => expect(desktop.automationStatus?.().state).toBe('waitingQuota'));
     expect(reopen).not.toHaveBeenCalled();

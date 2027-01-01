@@ -51,6 +51,7 @@ type Context = {
 
 export const threadInfo = z.object({
   thread: threadSchema.extend({
+    projectId: z.string().nullish(),
     name: z.string().nullish(),
     createdAt: z.number().optional(),
     canAcceptDirectInput: z.boolean().nullish(),

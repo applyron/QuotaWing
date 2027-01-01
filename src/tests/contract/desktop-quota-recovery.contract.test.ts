@@ -8,6 +8,7 @@ import { resolveCodexExecutable } from './codexExecutable';
 import { serverEndpoint } from '../../codex/desktop/linux';
 import { DesktopConnection } from '../../codex/desktop/session';
 import { startChat, snapshot, control, history, listChats } from '../../telegram/conversations';
+import { listProjects } from '../../telegram/projects';
 import { Sessions, type Follow } from '../../telegram/sessions';
 import { tr } from '../../telegram/text';
 import type { Message } from '../../telegram/format';
@@ -149,7 +150,18 @@ request_max_retries=0
         const saved = await run('panel', async (rpc) => {
           const valid = () => true,
             mark = vi.fn();
-          const { thread, turn } = await startChat(rpc, root, 'first request', valid);
+          await rpc.request('project/create', {
+            name: 'No prior sessions',
+            roots: [{ path: root }],
+            idempotencyKey: crypto.randomUUID(),
+          });
+          const project = (await listProjects(rpc)).data.find(
+            (p) => p.name === 'No prior sessions',
+          )!;
+          expect(project.roots).toContainEqual({ path: root });
+          expect((await listChats(rpc, undefined, root, project.id)).data).toHaveLength(0);
+          const { thread, turn } = await startChat(rpc, root, 'first request', valid, project);
+          expect(thread.projectId).toBe(project.id);
           await expect.poll(() => requests).toBe(1);
           const first = await snapshot(rpc, thread);
           expect(first.last?.id).toBe(turn);
@@ -173,9 +185,9 @@ request_max_retries=0
           expect(held.goal?.status).toBe('paused');
           await control(rpc, held, 'resume', '', valid, mark);
           await expect.poll(() => requests).toBe(4);
-          expect((await listChats(rpc, undefined, root)).data.map((t) => t.id)).toContain(
-            thread.id,
-          );
+          expect(
+            (await listChats(rpc, undefined, root, project.id)).data.map((t) => t.id),
+          ).toContain(thread.id);
           await control(rpc, await snapshot(rpc, thread), 'pause', '', valid, mark);
           return thread;
         });

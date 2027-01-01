@@ -20,6 +20,7 @@ import {
 } from './conversations';
 import { capture, createProject, folder, listFiles, projectFile, receiveFile } from './transfers';
 import { conversationTitles } from '../codex/desktop/tasks';
+import { listProjects, type Project } from './projects';
 import { sessionState } from './sessions';
 
 type Link = NonNullable<ReturnType<typeof sharedDesktop.connection>>;
@@ -116,6 +117,20 @@ export class Panel {
       this.actions.delete(key);
       await h.run(m);
     } catch (error) {
+      if (error instanceof Error && error.message === 'Project changed') {
+        if (current())
+          await ctx.send({
+            ...styled(
+              localized(
+                w,
+                'Proje veya klasör değişti. Mesaj gönderilmedi. Projeyi tekrar seç.',
+                'The project or folder changed. No message was sent. Select the project again.',
+              ),
+            ),
+            buttons: [{ text: w.projects, callback_data: 'qw:projeler' }],
+          });
+        return;
+      }
       const file =
         error instanceof Error &&
         ['Unavailable path', 'Invalid attachment', 'File changed'].includes(error.message);
@@ -155,6 +170,7 @@ class View {
     private user: string,
     private current: () => boolean,
     private actions: Map<string, Handler>,
+    private readonly selected?: Project,
   ) {}
   private get w() {
     return this.c.words();
@@ -320,7 +336,7 @@ class View {
     }
     if (p.projects.length)
       opts.push(
-        [this.lang('⭐ Takip edilenler', '⭐ Following'), () => this.projects(true)],
+        [this.lang('⭐ Takip edilenler', '⭐ Following'), () => this.folders(true)],
         [
           this.lang('Takibi temizle', 'Clear tracking'),
           () =>
@@ -413,7 +429,82 @@ class View {
       opts,
     );
   }
-  async projects(only = false, offset = 0, previous?: string[], cursor?: string) {
+  private forProject(selected?: Project) {
+    const view = new View(this.c, this.link, this.user, this.current, this.actions, selected);
+    view.source = this.source;
+    return view;
+  }
+  async projects(cursors: (string | undefined)[] = [undefined]) {
+    const page = await listProjects(this.link.rpc, cursors.at(-1)).catch(() => undefined);
+    if (!page || (!page.data.length && cursors.length === 1))
+      return this.folders(false, 0, undefined, undefined, !page);
+    const opts: Choice[] = page.data.map((p, i) => {
+      const star = p.roots.some((r) => watched(this.c.tracking, r.path));
+      const same = page.data.some((q) => q.id !== p.id && q.name === p.name);
+      const label = (star ? '⭐ ' : '') + (same ? i + 1 + '. ' : '') + p.name;
+      return [short(label), () => this.chooseRoot(p)];
+    });
+    if (cursors.length > 1)
+      opts.push([this.w.previousPage, () => this.projects(cursors.slice(0, -1))]);
+    const next = page.nextCursor;
+    if (next && !cursors.includes(next))
+      opts.push([this.w.nextPage, () => this.projects([...cursors, next])]);
+    opts.push([
+      this.lang('📂 Klasörler ve diğer konuşmalar', '📂 Folders and other conversations'),
+      () => this.folders(),
+    ]);
+    if (this.c.tracking.projects.length)
+      opts.push(['⭐ ' + this.lang('Takip ettiklerim', 'Following'), () => this.folders(true)]);
+    opts.push([this.w.reload, () => this.projects()]);
+    await this.show(
+      this.w.projects +
+        ' · Codex' +
+        (next || cursors.length > 1 ? ' · ' + cursors.length : '') +
+        '\n' +
+        this.lang(
+          'Yeni konuşma başlatmak veya geçmişi görmek için bir proje seç.',
+          'Select a project to start a conversation or view history.',
+        ),
+      opts,
+    );
+  }
+  private async chooseRoot(project: Project, offset = 0) {
+    const view = this.forProject(project);
+    const dirs = [...new Set(project.roots.map((r) => r.path))];
+    if (dirs.length === 1) return view.project(dirs[0]);
+    const opts: Choice[] = dirs
+      .slice(offset, offset + 8)
+      .map((cwd, i) => [
+        offset + i + 1 + '. ' + short(path.basename(cwd)),
+        () => view.project(cwd),
+      ]);
+    if (offset) opts.push([this.w.previousPage, () => this.chooseRoot(project, offset - 8)]);
+    if (offset + 8 < dirs.length)
+      opts.push([this.w.nextPage, () => this.chooseRoot(project, offset + 8)]);
+    opts.push([this.w.projects, () => this.projects()]);
+    await this.show(
+      [
+        '📁 ' + short(project.name),
+        dirs.length
+          ? this.lang('Çalışma klasörünü seç.', 'Choose a working folder.')
+          : this.lang(
+              'Bu projenin çalışma klasörü yok. Codex’te klasör ekleyin.',
+              'Add a working folder in Codex first.',
+            ),
+        ...dirs.slice(offset, offset + 8).map((d, i) => offset + i + 1 + '. ' + d),
+      ].join('\n'),
+      opts,
+    );
+  }
+  private async folders(
+    only = false,
+    offset = 0,
+    previous?: string[],
+    cursor?: string,
+    unavailable = false,
+  ): Promise<void> {
+    if (this.selected)
+      return this.forProject().folders(only, offset, previous, cursor, unavailable);
     const c = this.c,
       p = c.tracking,
       root = c.prefs.projectRoot;
@@ -447,16 +538,16 @@ class View {
         () => this.project(d),
       ]);
     if (offset > 0)
-      opts.push([this.w.previousPage, () => this.projects(only, offset - 8, dirs, cursor)]);
+      opts.push([this.w.previousPage, () => this.folders(only, offset - 8, dirs, cursor)]);
     if (offset + 8 < dirs.length)
-      opts.push([this.w.nextPage, () => this.projects(only, offset + 8, dirs, cursor)]);
+      opts.push([this.w.nextPage, () => this.folders(only, offset + 8, dirs, cursor)]);
     else if (cursor)
       opts.push([
         this.lang('Daha eski projeler', 'Older projects'),
-        () => this.projects(only, 0, undefined, cursor),
+        () => this.folders(only, 0, undefined, cursor),
       ]);
     if (!only && p.projects.length)
-      opts.push(['⭐ ' + this.lang('Takip ettiklerim', 'Following'), () => this.projects(true)]);
+      opts.push(['⭐ ' + this.lang('Takip ettiklerim', 'Following'), () => this.folders(true)]);
     if (root)
       opts.push([
         this.lang('＋ Yeni proje', '＋ New project'),
@@ -469,6 +560,7 @@ class View {
             await this.project(dir);
           }),
       ]);
+    opts.push([this.lang('📁 Codex projeleri', '📁 Codex projects'), () => this.projects()]);
     await this.show(
       this.w.projects +
         ' · ' +
@@ -476,19 +568,32 @@ class View {
         (only ? ' ⭐' : '') +
         '\n' +
         this.lang(
-          'Konuşmalar, takip ve dosyalar için proje seç.',
-          'Select a project for chats, tracking and files.',
-        ),
+          'Konuşmalar, takip ve dosyalar için klasör seç.',
+          'Select a folder for chats, tracking and files.',
+        ) +
+        (unavailable
+          ? '\n' +
+            this.lang(
+              'Codex proje listesi alınamadı. Yeniden denemek için Codex projelerine dokun.',
+              'Project list unavailable. Tap Codex projects to retry.',
+            )
+          : ''),
       opts,
     );
   }
-  private async project(cwd: string, cursor?: string, offset = 0) {
+  private async project(cwd: string, cursor?: string, offset = 0, folderHistory = false) {
     const c = this.c,
       p = c.tracking,
       root = c.prefs.projectRoot;
-    const page = await listChats(this.link.rpc, cursor, cwd).catch(() => undefined);
+    const selected = this.selected;
+    const page = await listChats(
+      this.link.rpc,
+      cursor,
+      cwd,
+      folderHistory ? undefined : selected?.id,
+    ).catch(() => undefined);
     const chats = new Map<string, Chat>();
-    if (!cursor)
+    if (!cursor && (!selected || folderHistory))
       for (const t of this.tasks) if (t.cwd === cwd) chats.set(t.threadId, { id: t.threadId, cwd });
     for (const t of page?.data ?? []) chats.set(t.id, t);
     const opts: Choice[] = [];
@@ -506,23 +611,51 @@ class View {
         () => this.chat(chat),
       ]);
     }
-    if (offset) opts.push([this.w.previousPage, () => this.project(cwd, cursor, offset - 8)]);
+    if (offset)
+      opts.push([this.w.previousPage, () => this.project(cwd, cursor, offset - 8, folderHistory)]);
     if (offset + 8 < visible.length)
-      opts.push([this.w.nextPage, () => this.project(cwd, cursor, offset + 8)]);
-    else if (page?.cursor) opts.push([this.w.nextPage, () => this.project(cwd, page.cursor)]);
+      opts.push([this.w.nextPage, () => this.project(cwd, cursor, offset + 8, folderHistory)]);
+    else if (page?.cursor)
+      opts.push([this.w.nextPage, () => this.project(cwd, page.cursor, 0, folderHistory)]);
+    if (folderHistory) {
+      opts.push([this.lang('‹ Projeye dön', '‹ Back to project'), () => this.project(cwd)]);
+      await this.show(
+        [
+          this.lang('📂 Klasör geçmişi', '📂 Folder history'),
+          cwd,
+          this.lang(
+            'Bu klasörü kullanan tüm projelerin erişilebilir konuşmaları.',
+            'Accessible conversations from all projects using this folder.',
+          ),
+          !visible.length && !page?.cursor
+            ? this.lang('Gösterilecek konuşma yok.', 'No conversations to show.')
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        opts,
+      );
+      return;
+    }
     const follows = watched(p, cwd);
     opts.push(
       [
         this.lang('＋ Yeni konuşma', '＋ New conversation'),
         () =>
           this.ask(
-            cwd + '\n' + this.lang('İlk mesajını yaz.', 'Write your first message.'),
+            (selected ? short(selected.name) + '\n' : '') +
+              cwd +
+              '\n' +
+              this.lang('İlk mesajını yaz.', 'Write your first message.'),
             async (text, id) => {
               await this.write(async (valid) => {
-                const { thread, turn } = await startChat(this.link.rpc, cwd, text, valid);
+                const { thread, turn } = await startChat(this.link.rpc, cwd, text, valid, selected);
                 if (valid()) c.follow(thread, turn, id, this.user);
               });
-              await this.show(this.w.queued);
+              await this.show(
+                (selected ? '📁 ' + short(selected.name) + '\n' : '') + this.w.queued,
+                [[this.w.projects, () => this.projects()]],
+              );
             },
           ),
       ],
@@ -564,16 +697,32 @@ class View {
         [this.lang('📤 Dosya al', '📤 Get file'), () => this.files(root, cwd)],
       );
     }
+    if (selected)
+      opts.push([
+        this.lang('📂 Klasör geçmişi', '📂 Folder history'),
+        () => this.project(cwd, undefined, 0, true),
+      ]);
+    if (selected && selected.roots.length > 1)
+      opts.push([this.lang('Klasör değiştir', 'Change folder'), () => this.chooseRoot(selected)]);
     opts.push([this.w.projects, () => this.projects()]);
     await this.show(
       '📁 ' +
-        path.basename(cwd) +
+        (selected ? short(selected.name) : path.basename(cwd)) +
         '\n' +
         cwd +
+        (!cursor && !visible.length
+          ? '\n\n' +
+            (page
+              ? this.lang(
+                  'Henüz konuşma yok. Yeni konuşma ile başlayabilirsin.',
+                  'No conversations yet. Choose New conversation to start.',
+                )
+              : this.lang('Konuşma geçmişi alınamadı.', 'Conversation history unavailable.'))
+          : '') +
         '\n\n' +
         this.lang(
-          '⭐ Takip, bu projede gözlenen turların sonuçlarını ve seçili raporları gönderir.',
-          '⭐ Following sends results of observed turns and selected reports for this project.',
+          '⭐ Takip, bu klasördeki tüm projelerin gözlenen tur sonuçlarını ve seçili raporları gönderir.',
+          '⭐ Following covers observed turns and selected reports for all projects using this folder.',
         ),
       opts,
     );

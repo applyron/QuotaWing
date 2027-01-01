@@ -5,6 +5,7 @@ import type { Rpc } from '../codex/desktop/session';
 import { pendingQuestion, threadSchema } from '../codex/desktop/tasks';
 import { fingerprint } from '../codex/desktop/recovery';
 import { redactSecretsFromText } from '../utils/secretRedaction';
+import { checkProject, type Project } from './projects';
 import { direct, read, threadInfo } from './sessions';
 
 export type Chat = { id: string; cwd: string; name?: string | null };
@@ -12,13 +13,14 @@ export type Snapshot = Awaited<ReturnType<typeof snapshot>>;
 const goals = z.object({
   goal: z.object({ createdAt: z.number(), objective: z.string(), status: z.string() }).nullable(),
 });
-export async function listChats(rpc: Rpc, cursor?: string, cwd?: string) {
+export async function listChats(rpc: Rpc, cursor?: string, cwd?: string, projectId?: string) {
   const page = z
     .object({ data: z.array(threadInfo.shape.thread), nextCursor: z.string().nullish() })
     .parse(
       await rpc.request('thread/list', {
         cursor,
         cwd,
+        ...(projectId && { projectId }),
         limit: cwd ? 8 : 100,
         currentAccountOnly: true,
         archived: false,
@@ -28,7 +30,9 @@ export async function listChats(rpc: Rpc, cursor?: string, cwd?: string) {
       }),
     );
   return {
-    data: page.data.filter((t) => direct(t) && (!cwd || cwd === t.cwd)),
+    data: page.data.filter(
+      (t) => direct(t) && (!cwd || cwd === t.cwd) && (!projectId || projectId === t.projectId),
+    ),
     cursor: page.nextCursor || undefined,
   };
 }
@@ -121,10 +125,21 @@ export async function startTurn(rpc: Rpc, threadId: string, text: string) {
     }),
   ).turn.id;
 }
-export async function startChat(rpc: Rpc, cwd: string, text: string, valid: () => boolean) {
-  const { thread } = threadInfo.parse(await rpc.request('thread/start', { cwd }));
+export async function startChat(
+  rpc: Rpc,
+  cwd: string,
+  text: string,
+  valid: () => boolean,
+  project?: Project,
+) {
+  if (project) await checkProject(rpc, project, cwd);
+  if (!valid()) throw Error('Disconnected');
+  const { thread } = threadInfo.parse(
+    await rpc.request('thread/start', { cwd, ...(project && { projectId: project.id }) }),
+  );
   if (
     !valid() ||
+    (project && thread.projectId !== project.id) ||
     !direct(thread) ||
     thread.cwd !== cwd ||
     thread.status.type !== 'idle' ||

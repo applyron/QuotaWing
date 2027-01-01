@@ -237,6 +237,13 @@ export class DesktopAutomation {
   // Retain the project label in memory only. A restart leaves a generic
   // reminder, even while the managed desktop is closed for quota renewal.
   private labels = new Map<string, string>();
+  allowsDesktopLaunch() {
+    const log = read();
+    return (
+      (!log || log.phase === 'watch') &&
+      !['waitingQuota', 'switching', 'recovering', 'review', 'blocked'].includes(this.status.state)
+    );
+  }
   parkedSessions() {
     const log = read();
     if (log?.phase !== 'waitingQuota') return [];

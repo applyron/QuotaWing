@@ -307,3 +307,86 @@ it('uses only the primary display and sends nothing until explicit confirmation'
   await f.tap('Onayla');
   expect(upload).toHaveBeenCalledOnce();
 });
+
+function catalog() {
+  const f = fixture();
+  f.link.index.tasks.clear();
+  const cwd = process.env.QUOTAWING_TEST_HOME!;
+  const first = { id: 'one', name: 'First', roots: [{ path: cwd }] };
+  const second = {
+    id: 'two',
+    name: 'Empty project',
+    roots: [{ path: path.join(cwd, 'appdata') }, { path: cwd }],
+  };
+  const request = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+    if (method === 'project/list')
+      return params?.cursor ? { data: [second] } : { data: [first], nextCursor: 'more' };
+    if (method === 'project/read') return { project: second };
+    if (method === 'thread/list')
+      return {
+        data: [
+          {
+            id: 'other',
+            cwd,
+            projectId: first.id,
+            name: 'Other project chat',
+            status: { type: 'idle' },
+          },
+        ],
+      };
+    if (method === 'thread/start')
+      return { thread: { id: 'new', cwd, projectId: second.id, status: { type: 'idle' } } };
+    if (method === 'turn/start') return { turn: { id: 'newturn' } };
+    throw Error('Unexpected method');
+  });
+  f.link.rpc.request = request;
+  async function select() {
+    await f.show('projeler');
+    await f.tap(tr.nextPage);
+    await f.tap('Empty project');
+    await f.tap('2. ');
+    expect(f.current().text).toContain('Henüz konuşma yok');
+    expect(f.current().buttons?.map((b) => b.text)).not.toContainEqual(
+      expect.stringContaining('Other project'),
+    );
+    await f.tap('Klasör geçmişi');
+    expect(f.current().buttons?.some((b) => b.text.includes('Other project chat'))).toBe(true);
+    await f.tap('Projeye dön');
+    await f.tap('Yeni konuşma');
+    expect(f.current().text).toContain(cwd);
+  }
+  return { ...f, select, request, second, cwd };
+}
+it('starts a first turn in the chosen registered project and root without needing a loaded session', async () => {
+  const f = catalog();
+  await f.select();
+  await f.reply('first instruction');
+  expect(f.request).toHaveBeenCalledWith('thread/start', { cwd: f.cwd, projectId: 'two' });
+  expect(f.request).toHaveBeenCalledWith(
+    'turn/start',
+    expect.objectContaining({
+      threadId: 'new',
+      input: [{ type: 'text', text: 'first instruction' }],
+    }),
+  );
+  expect(f.ctx.follow).toHaveBeenCalledOnce();
+});
+it('rejects a project that lost the selected root while the user composed the reply', async () => {
+  const f = catalog();
+  await f.select();
+  f.second.roots.pop();
+  await f.reply('stale');
+  expect(f.request.mock.calls.flat()).not.toContain('thread/start');
+  expect(f.ctx.follow).not.toHaveBeenCalled();
+});
+it('does not send the first turn if Codex returns another project sharing the folder', async () => {
+  const f = catalog();
+  await f.select();
+  f.request.mockResolvedValueOnce({ project: f.second }).mockResolvedValueOnce({
+    thread: { id: 'new', cwd: f.cwd, projectId: 'one', status: { type: 'idle' } },
+  });
+  await f.reply('wrong project');
+  expect(f.request.mock.calls.flat()).toContain('thread/start');
+  expect(f.request.mock.calls.flat()).not.toContain('turn/start');
+  expect(f.ctx.follow).not.toHaveBeenCalled();
+});

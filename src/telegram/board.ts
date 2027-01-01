@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { menu, menuAction } from './menu';
 import { accountPage } from './accounts';
 import { Sessions, registered, sessionState, type Follow } from './sessions';
+import { getQuitIntent } from '../utils/quitIntent';
 import { logger } from '../utils/logger';
 import {
   cardMessage,
@@ -545,6 +546,96 @@ export class Board {
       else await this.offerResume(t, link, scope.current);
     }
   }
+  private launchOffer?: { key: string; message: number; expires: number; account: string };
+  private canLaunch() {
+    const c = this.ctx;
+    return (
+      c.current() &&
+      c.prefs.status &&
+      c.prefs.details &&
+      getQuitIntent() === 'none' &&
+      sharedDesktop.summary().state === 'ready' &&
+      sharedDesktop.automation?.allowsDesktopLaunch()
+    );
+  }
+  private async offerDesktop() {
+    const w = this.words;
+    this.launchOffer = undefined;
+    if (sharedDesktop.automationStatus?.().state === 'waitingQuota') {
+      await this.send(styled(w.parked));
+      return;
+    }
+    if (this.canLaunch()) {
+      const active = await CodexAccountStore.getActiveAccount();
+      if (active && !(await readPendingCodexActivation()) && this.canLaunch()) {
+        const key = 'ql.' + randomBytes(16).toString('hex');
+        const message = await this.send({
+          ...styled(w.desktopClosed),
+          buttons: [
+            { text: w.openDesktop, callback_data: key },
+            { text: w.menu, callback_data: 'qw:menu' },
+          ],
+        });
+        this.launchOffer = {
+          key,
+          message,
+          expires: Date.now() + 60000,
+          account: preferenceKey(active),
+        };
+        return;
+      }
+    }
+    await this.send(styled(w.disconnected));
+  }
+  private async launchDesktop(callback: NonNullable<Update['callback_query']>) {
+    const offer = this.launchOffer,
+      w = this.words,
+      target = callback.message;
+    if (
+      !offer ||
+      !target?.from?.is_bot ||
+      target.from.id !== this.ctx.bot ||
+      target.message_id !== offer.message ||
+      callback.data !== offer.key ||
+      Date.now() >= offer.expires
+    ) {
+      await this.send(styled(w.stale));
+      return;
+    }
+    this.launchOffer = undefined;
+    const options = { acquireTimeoutMs: 3000 };
+    const launched = await runWithCodexAuthOperationLock(
+      () =>
+        runWithCodexSwitchLock(async () => {
+          const active = await CodexAccountStore.getActiveAccount();
+          if (
+            !active ||
+            preferenceKey(active) !== offer.account ||
+            (await readPendingCodexActivation()) ||
+            Date.now() >= offer.expires ||
+            !this.canLaunch()
+          )
+            return false;
+          const result = await sharedDesktop.launch();
+          return result.state === 'starting' || result.state === 'connected';
+        }, options),
+      options,
+    ).catch(() => false);
+    if (this.ctx.current())
+      await this.send({
+        ...styled(
+          launched
+            ? w.desktopOpening
+            : sharedDesktop.automationStatus?.().state === 'waitingQuota'
+              ? w.parked
+              : w.disconnected,
+        ),
+        buttons: [
+          { text: w.projects, callback_data: 'qw:projeler' },
+          { text: w.menu, callback_data: 'qw:menu' },
+        ],
+      });
+  }
   async handle(u: Update) {
     const c = this.ctx;
     if (!c.current() || privateSender(u) !== c.owner || this.processing) return;
@@ -563,6 +654,7 @@ export class Board {
             !refresh &&
             !callback.data?.startsWith('ot.') &&
             !callback.data?.startsWith('qp.') &&
+            !callback.data?.startsWith('ql.') &&
             (!value || !card || !stillCurrent(card.offer, Date.now())) && {
               text: this.words.closed,
             }),
@@ -585,15 +677,18 @@ export class Board {
       action?.type === 'panel' || action?.type === 'projeler' || action?.type === 'rapor'
         ? action.type
         : undefined;
-    if (command || this.panel.matches(u)) {
+    const launch = callback?.data?.startsWith('ql.');
+    if (command || launch || this.panel.matches(u)) {
       if (!c.prefs.status || !c.prefs.details) {
         await this.send(styled(this.words.sessionsOff));
         return;
       }
       this.processing = true;
       try {
+        if (launch && callback) return await this.launchDesktop(callback);
         const link = sharedDesktop.connection(),
           scope = link && (await this.verified(link));
+        if (!link && command === 'projeler') return await this.offerDesktop();
         if (!link || !scope?.current()) {
           if (c.current()) await this.send(styled(this.words.disconnected));
           return;

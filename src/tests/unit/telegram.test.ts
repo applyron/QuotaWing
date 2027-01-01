@@ -22,6 +22,8 @@ import type { CodexAccountRecord } from '../../codex/types';
 import { initialTelegram } from '../../types/telegram';
 
 const state = vi.hoisted(() => ({
+  canLaunch: false,
+  launch: vi.fn(async () => ({ state: 'starting' })),
   parked: [] as string[],
   accounts: vi.fn<() => Promise<CodexAccountRecord[]>>(),
   held: [] as { thread: string; project: string; turn: string; decision: 'question' }[],
@@ -32,9 +34,12 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('../../codex/desktop/service', () => ({
   sharedDesktop: {
+    summary: () => ({ state: state.canLaunch ? 'ready' : 'disabled' }),
+    launch: state.launch,
     connection: () => state.link,
     automationStatus: () => ({ state: state.parked.length ? 'waitingQuota' : 'ready' }),
     automation: {
+      allowsDesktopLaunch: () => !state.parked.length,
       parkedSessions: () => state.parked,
       decisionNotices: () => state.notices,
       heldSessions: () => state.held,
@@ -506,6 +511,62 @@ describe('Telegram delivery', () => {
       },
     };
   }
+  it('offers a single desktop launch only from the owner’s project card', async () => {
+    const { board, ctx, send } = delivery();
+    ctx.prefs.status = true;
+    state.link = undefined;
+    state.canLaunch = true;
+    state.launch.mockClear();
+    vi.spyOn(ctx.api, 'call').mockResolvedValue(true);
+    try {
+      await board.handle(query('/projeler'));
+      const key = send.mock.calls[0][1].buttons![0].callback_data;
+      expect(key).toMatch(/^ql\./);
+      expect(state.launch).not.toHaveBeenCalled();
+      await board.handle(tap(key, { ...bot, id: 100 }));
+      const other = tap(key);
+      other.callback_query!.from = { ...user, id: 99 };
+      await board.handle(other);
+      expect(state.launch).not.toHaveBeenCalled();
+      await board.handle(tap(key));
+      expect(send.mock.calls.at(-1)![1].text).toBe(tr.desktopOpening);
+      await board.handle(tap(key));
+      expect(state.launch).toHaveBeenCalledOnce();
+    } finally {
+      state.canLaunch = false;
+    }
+  });
+  it.each(['quota', 'privacy', 'expired', 'account'])(
+    'rechecks %s before a remote desktop launch',
+    async (reason) => {
+      const { board, ctx, send } = delivery();
+      ctx.prefs.status = true;
+      state.link = undefined;
+      state.canLaunch = true;
+      state.launch.mockClear();
+      vi.spyOn(ctx.api, 'call').mockResolvedValue(true);
+      const old = state.account;
+      try {
+        await board.handle(query('/projeler'));
+        const key = send.mock.calls[0][1].buttons![0].callback_data;
+        if (reason === 'quota') state.parked = ['saved'];
+        if (reason === 'privacy') ctx.prefs.details = false;
+        if (reason === 'expired') {
+          vi.useFakeTimers();
+          vi.setSystemTime(Date.now() + 61000);
+        }
+        if (reason === 'account') state.account = 'different';
+        await board.handle(tap(key));
+        expect(state.launch).not.toHaveBeenCalled();
+        if (reason === 'quota') expect(send.mock.calls.at(-1)![1].text).toBe(tr.parked);
+      } finally {
+        state.parked = [];
+        state.canLaunch = false;
+        state.account = old;
+        vi.useRealTimers();
+      }
+    },
+  );
   it('lists every saved account in pages without Codex and uses duration rather than window order', async () => {
     const { board, ctx, send } = delivery();
     state.link = undefined;
